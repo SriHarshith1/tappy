@@ -1,0 +1,75 @@
+# Generate the Xcode project with XcodeGen: `brew install xcodegen && xcodegen`
+name: ComputahMobile
+options:
+  bundleIdPrefix: com.example.computah   # change to your own reverse-DNS prefix
+  deploymentTarget:
+    iOS: "26.0"
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    DEVELOPMENT_TEAM: ""                 # set your Apple team ID (Xcode > Settings > Accounts)
+    CODE_SIGN_STYLE: Automatic
+packages:
+  ComputahMobile:
+    path: .
+targets:
+  Computah:
+    type: application
+    platform: iOS
+    sources: [App]
+    dependencies:
+      - package: ComputahMobile
+        product: ComputahMobileCore
+      - package: ComputahMobile
+        product: ComputahMobileKit
+    entitlements:
+      path: App/Computah.entitlements
+      properties:
+        com.apple.security.application-groups: [group.computah.mobile]
+    info:
+      path: App/Info.plist
+      properties:
+        CFBundleDisplayName: Computah
+        UILaunchScreen: {}
+        NSMicrophoneUsageDescription: Computah listens when you tap the microphone, and turns speech into text on your iPhone.
+        NSSpeechRecognitionUsageDescription: Speech is transcribed on your iPhone to understand your request.
+        NSLocalNetworkUsageDescription: Computah talks to Hands on this iPhone and, if you choose Kev, to your Kev server on your network.
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+  Hands:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [Hands]
+    dependencies:
+      - target: Computah
+      - package: ComputahMobile
+        product: ComputahMobileCore
+      - package: ComputahMobile
+        product: ComputahMobileKit
+    entitlements:
+      path: Hands/Hands.entitlements
+      properties:
+        com.apple.security.application-groups: [group.computah.mobile]
+    info:
+      path: Hands/Info.plist
+      properties:
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+    settings:
+      base:
+        TEST_TARGET_NAME: Computah
+schemes:
+  Computah:
+    build:
+      targets:
+        Computah: all
+    run:
+      config: Debug
+  Hands:
+    build:
+      targets:
+        Computah: all
+        Hands: [test]
+    test:
+      config: Debug
+      targets: [Hands]

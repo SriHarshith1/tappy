@@ -1,0 +1,91 @@
+# Computah Mobile
+
+Control your iPhone with your voice, beyond what Siri can do.
+
+Say "Hey Siri, ask Computah", then "play Telugu songs on Spotify". Computah reads what is on screen, a decision model
+picks the next tap, Computah makes it and checks the result, step by step, until the song plays.
+
+Based on [Computah for Mac](https://github.com/musubipapi/computah). The decision model is TypeSafe's **Jev** or
+Jared Palmer's open **[Kev](https://github.com/jaredpalmer/kev)**, with Apple's on-device model as an offline fallback.
+
+**This is an experiment for personal use.** It drives apps through Xcode's UI-testing system, so it needs Developer
+Mode and your own Apple signing, and it cannot be distributed on the App Store. The model can choose the wrong action.
+Taps that buy, send, delete, book or call wait for your "yes".
+
+## How it works
+
+```mermaid
+flowchart LR
+    S["Hey Siri, ask Computah"] --> I["App Intent"]
+    M["Computah app<br/>mic or typing"] --> C
+    I --> C["HandsClient"]
+    C -- "localhost:8100 + token" --> H
+    subgraph H["Hands (UI-test runner on the iPhone)"]
+        O["observe<br/>read screen tree"] --> D["decide<br/>Jev / Kev / Apple FM"]
+        D --> K["check<br/>IDs, safety"] --> A["act<br/>tap, type, swipe, deep link"]
+        A --> V["verify<br/>read again"] -- "more to do" --> O
+    end
+    A --> APP["Spotify, WhatsApp, Settings…"]
+```
+
+Every step, Computah turns the screen into a numbered list of choices (`e7_tap: Tap the cell "Top Telugu Hits"`) and
+asks the model to pick one. The model never writes free text or coordinates; code maps its answer back to a real
+element. Text to type is cut from your own words by token position.
+
+Architecture diagram and walk-through: [docs/specs/2026-10-14-computah-mobile-design.md](docs/specs/2026-10-14-computah-mobile-design.md).
+
+## Layout
+
+| Path | What |
+| --- | --- |
+| `Sources/ComputahMobileCore` | Agent loop, System One client (Jev/Kev), safety, Hands API. Foundation only. |
+| `Sources/ComputahMobileKit` | Apple glue: loopback server, on-device speech, Apple Foundation Models, Keychain, speech output |
+| `Hands/` | The XCUITest runner that reads and drives apps |
+| `App/` | SwiftUI app and Siri phrases |
+| `Tests/` | `swift test` suite |
+| `project.yml` | XcodeGen project for the app and Hands |
+
+## Setup
+
+You need a Mac with Xcode 26+, an iPhone on iOS 26+, and an Apple ID.
+
+1. `brew install xcodegen && xcodegen`, then open `ComputahMobile.xcodeproj`.
+2. In `project.yml` set `bundleIdPrefix` and `DEVELOPMENT_TEAM`, and rename `group.computah.mobile` to an App Group
+   you own (also in `Sources/ComputahMobileKit/Pairing.swift`). Run `xcodegen` again.
+3. On the iPhone: Settings → Privacy & Security → Developer Mode → On.
+4. Run the **Computah** scheme on the phone once to install the app.
+5. Pick a decision model:
+   - **Jev:** `cp .env.example .env`, add `TYPESAFE_API_KEY`.
+   - **Kev:** run `scripts/serve-kev.sh` on your Mac (Kev-4B needs a 32 GB Mac; use `MODEL=jaredpalmer/kev-0.8b`
+     on smaller ones) and put `KEV_URL=http://<mac-ip>:8009` in `.env`.
+6. `scripts/start-hands.sh`. When the phone says "Hands is ready" you can unplug it.
+7. Open Computah once so it pairs, choose the model in Settings, then try "Hey Siri, ask Computah".
+
+After a phone restart, run `scripts/start-hands.sh` again.
+
+## Siri phrases
+
+| Say | Does |
+| --- | --- |
+| "Ask Computah" | Siri asks "What should I do?", then Computah does it |
+| "Computah yes" | Approves the action Computah asked about |
+| "Computah stop" | Cancels the current task |
+
+## Development
+
+```bash
+swift build        # Core and Kit (macOS SDK)
+swift test         # 34 tests with fake screens and models
+```
+
+The Hands and App targets build only in Xcode for an iOS device.
+
+## Limits
+
+- Apps that hide their controls from accessibility (some games, canvas-drawn UIs) cannot be driven.
+- Only apps in `Catalog.standard` can be opened by name; extend the list for yours.
+- Kev on the phone itself is future work: it needs a Swift port of Kev's MLX model code.
+
+## License
+
+MIT

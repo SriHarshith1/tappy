@@ -289,3 +289,23 @@ final class SpokenLog: @unchecked Sendable {
     var items: [String] { lock.withLock { stored } }
     func add(_ s: String) { lock.withLock { stored.append(s) } }
 }
+
+@Suite struct HTTPMessageTests {
+    @Test func parsesRequestWithBody() {
+        let raw = "POST /run?x=1 HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Computah-Token: abc\r\nContent-Length: 13\r\n\r\n{\"command\":1}"
+        guard case .complete(let message) = HTTPMessage.parse(Data(raw.utf8)) else { Issue.record("not parsed"); return }
+        #expect(message.method == "POST" && message.path == "/run")
+        #expect(message.headers["x-computah-token"] == "abc")
+        #expect(message.body == Data("{\"command\":1}".utf8))
+    }
+
+    @Test func waitsForFullBody() {
+        #expect(HTTPMessage.parse(Data("POST /run HTTP/1.1\r\nContent-Length: 10\r\n\r\n{}".utf8)) == .incomplete)
+        #expect(HTTPMessage.parse(Data("GET /status HTTP/1.1\r\n".utf8)) == .incomplete)
+    }
+
+    @Test func rejectsGarbage() {
+        #expect(HTTPMessage.parse(Data("hello\r\n\r\n".utf8)) == .invalid)
+        #expect(HTTPMessage.parse(Data("GET / HTTP/1.1\r\nContent-Length: -4\r\n\r\n".utf8)) == .invalid)
+    }
+}

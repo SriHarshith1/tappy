@@ -1,89 +1,104 @@
 # Computah Mobile — design
 
-Status: v1 design, decided on defaults (user set a `/goal` to build; recommended option A+thin system actions taken).
-Reference: [musubipapi/computah](https://github.com/musubipapi/computah) (MIT) — macOS voice agent driven by TypeSafe Jev.
+Status: v1, revised 2026-10-14 after user direction ("not a browser agent: Hey Siri, open Spotify, play Telugu songs";
+decision model Jev or Kev).
+Reference: [musubipapi/computah](https://github.com/musubipapi/computah) (MIT), the macOS original.
+Decision models: TypeSafe Jev (hosted) and [Kev](https://github.com/jaredpalmer/kev) (Apache-2.0, same System One API).
 
 ## Intent
 
-- **Said:** bring Computah to the phone. Siri's scope is narrow. Use Jev (fast), browser use, existing Apple
-  architecture, and local/on-device models where possible.
-- **Assumed:** iPhone, native Swift, iOS 26+. Goal is a voice agent that finishes multi-step tasks Siri cannot.
-- **Success for v1:** speak "find the cheapest flight to Lisbon next Friday on google flights" and watch the in-app
-  browser carry it out step by step, with every step verified and risky steps confirmed.
+- **Said:** Siri only does what apps registered with it. Build Computah for the phone: it should operate apps the way a
+  person does, with a decision model (Jev, or a small Kev) choosing each step.
+- **Assumed:** iPhone, iOS 26+, personal use (sideloaded with the user's own signing).
+- **Success for v1:** "Hey Siri, ask Computah" → "play Telugu songs on Spotify" → Spotify is playing a Telugu playlist,
+  with each step verified and risky taps confirmed.
 
-## The iOS constraint
+## The iOS constraint, and the answer
 
-macOS Computah drives *any* app through the Accessibility tree. iOS forbids one app from reading or driving another.
-Computah Mobile therefore acts through three surfaces, in priority order:
+An App Store app cannot read or tap other apps. XCUITest can: a UI-test runner may drive any app on the device. This is
+how WebDriverAgent and Appium work. Computah Mobile runs its agent inside such a runner, called **Hands**.
 
-| Surface | What it controls | Why |
-| --- | --- | --- |
-| **Browser** (in-app `WKWebView`) | Any website: read DOM, click, type, scroll, navigate | Only place on iOS with full, Mac-like control |
-| **System capabilities** | Open URL/app scheme, run a Shortcut, compose SMS/mail, create reminder/event | Covers what Siri does, but chained by the agent |
-| **Siri entry** (App Intents) | "Hey Siri, ask Computah …", Action Button, Shortcuts | Uses Siri as the trigger, Computah as the brain |
+Consequences, accepted for v1:
+- Developer Mode on, the user's own signing (free: re-sign every 7 days; paid: yearly). Not App Store distributable.
+- A Mac starts Hands after each phone restart (`scripts/start-hands.sh`). It then runs untethered.
+- The agent loop must live in Hands, not in the app. iOS suspends a backgrounded app within seconds, and the app is
+  always in the background while Hands drives another app.
 
 ## Architecture
 
 ```
-Voice (SpeechAnalyzer, on-device) ──► transcript
-Siri / Action Button (App Intent) ──► transcript
-Typed command ──────────────────────► transcript
-                                        │
-                                        ▼
-                              AgentLoop (ComputahMobileCore)
-   observe ─► PageSnapshot / capability catalog
-   decide  ─► ChoiceModel  (Jev primary, Apple Foundation Models fallback)
-   check   ─► code validates IDs, value spans, safety policy
-   act     ─► BrowserDriver (WKWebView JS bridge) | SystemCapability
-   verify  ─► re-observe + ChoiceModel "outcome" judgment
-   loop until done / stopped / step budget
+"Hey Siri, ask Computah" ─► AskComputahIntent (App Intents, no app launch)
+Computah app (mic via SpeechAnalyzer, or typed) ─┐
+                                                 ├─► HandsClient ── HTTP 127.0.0.1:8100 + pairing token ─► Hands
+                                                 ┘
+Hands (XCUITest runner, stays alive)
+  HandsServer (Network, loopback only) → HandsRouter → AgentService (one task at a time)
+  AgentLoop: observe → decide → check → act → verify
+     observe: XCUIScreenDriver reads the foreground app's accessibility tree → ScreenSnapshot
+     decide:  ChoiceModel = SystemOneClient(Jev | Kev) with LocalChoiceModel (Apple FM) fallback
+     act:     tap / type / swipe / edge-back / open app / open deep link (XCUIDevice.system.open)
+  Speaker: speaks results and confirmation questions
 ```
 
 ### Units
 
-- **ComputahMobileCore** (Foundation only, unit-tested on macOS)
-  - `Jev/` — wire types, `ChoiceModel` protocol, `JevClient` (HTTP, option-budget splitting with finalist round),
-    `FallbackChoiceModel` (primary → fallback on transport failure).
-  - `Browser/` — `PageElement`, `PageSnapshot`, `BrowserAction`, `BrowserDriver` protocol, `SnapshotScript` (JS that
-    tags interactive elements with `data-computah-id` and returns JSON).
-  - `System/` — `SystemCapability` protocol + `CapabilityRegistry`.
-  - `Agent/` — `SourceTokens` (UTF-16 spans, like upstream), `SafetyPolicy`, `AgentLoop`, `AgentEvent`.
-- **ComputahMobileKit** (Apple frameworks; compiles on macOS SDK, UIKit parts gated `#if os(iOS)`)
-  - `WebViewDriver` — `BrowserDriver` over `WKWebView.callAsyncJavaScript`.
-  - `LocalChoiceModel` — `ChoiceModel` over `FoundationModels` (`LanguageModelSession` + `@Generable`).
-  - `VoiceInput` — on-device `SpeechAnalyzer`/`SpeechTranscriber`.
-  - `SystemCapabilities` — open URL, run Shortcut (`shortcuts://run-shortcut`), SMS/mail via URL, reminder via EventKit.
-  - `KeyStore` — Keychain for the TypeSafe key.
-  - `AskComputahIntent` + `ComputahShortcuts` — Siri/Shortcuts/Action Button entry.
-- **App/** — SwiftUI shell (`ComputahMobileApp`, `AgentView`), `project.yml` for XcodeGen.
+| Unit | Where | Purpose |
+| --- | --- | --- |
+| `SystemOneClient` | Core | System One wire format, option splitting with finalist round; `.jev` / `.kev` presets |
+| `FallbackChoiceModel` | Core | Primary model, on-device model when the primary fails to answer |
+| `ScreenSnapshot`, `ScreenAction`, `ScreenDriver` | Core | What Hands sees and can do |
+| `Catalog` | Core | Curated apps (iOS cannot list installed apps) and deep-link templates (`spotify:search:{q}`, …) |
+| `SourceTokens` | Core | UTF-16 token spans: the model selects tokens, code extracts the original text |
+| `SafetyPolicy`, `ConfirmationGate` | Core | Secure fields never offered; risky taps and Shortcuts need a yes |
+| `AgentLoop` | Core | The bounded loop |
+| `AgentService`, `HandsRouter`, `HTTPMessage`, `HandsClient` | Core | Hands' localhost API, cancellation, confirmations |
+| `HandsServer`, `Pairing`, `Speaker`, `ModelFactory`, `SettingsStore`, `KeyStore` | Kit | Apple-framework glue |
+| `LocalChoiceModel` | Kit | Apple Foundation Models, constrained by a dynamic enum schema to the offered IDs |
+| `VoiceInput` | Kit | On-device `SpeechAnalyzer` |
+| `XCUIScreenDriver`, `HandsRunner` | Hands/ (Xcode) | XCUITest bindings and the never-ending test |
+| `ComputahApp`, intents | App/ (Xcode) | SwiftUI shell; Ask / Yes / Stop Siri phrases |
 
 ## Decision protocol (per step)
 
-One Jev request with independent questions sharing state:
+One System One request; independent `choice` questions share state (`original_request`, `source_tokens`,
+`verified_progress`, `observed_scene`):
 
-- `route`: `browser_action` | `navigate` | `system` | `done`
-- `action`: one of the snapshot's element choices (`e12_click`, `e7_type`, …) + `scroll_down`, `scroll_up`, `back`
-- `capability`: one of the registry's capability IDs
-- `value_start` / `value_end`: source token IDs bounding typed text or URL (code extracts the original text; the model never rewrites it)
+- `route`: `screen_action` | `open_app` | `open_link` | `done`
+- `action`: `eN_tap`, `eN_type`, `eN_submit`, `swipe_up`, `swipe_down`, `back`
+- `app`: catalog bundle IDs
+- `link`: catalog deep-link IDs
+- `value_start` / `value_end`: source token IDs bounding text to type or search
 
-After acting, a second request asks `outcome`: `complete` | `progress` | `no_effect`.
-`none_here` on any required question stops the loop with "not sure" rather than guessing.
+After acting: `outcome` = `complete` | `progress` | `no_effect`. `none_here` on a needed answer stops with a spoken
+explanation instead of guessing. Kev's validated context is 8,192 tokens, so the Kev preset splits lists at 32 options
+and Hands offers at most 64 actions.
+
+## Model options
+
+| Model | Runs | Notes |
+| --- | --- | --- |
+| Jev | TypeSafe cloud | Default; most accurate |
+| Kev-4B (or 0.8B / 9B) | Your Mac via `scripts/serve-kev.sh`, phone calls it over Wi-Fi; or a Modal endpoint | Same API, Apache-2.0, private to your network |
+| Apple Foundation Model | On the phone | Offline fallback; no download |
+| Kev-0.8B on the phone | Future | Needs a Swift port of Kev's MLX model code (`kev/mlx_model.py`, pointer head over options) |
 
 ## Safety
 
-- Never type into `password` fields; never transmit their values in snapshots.
-- Clicks on elements whose label/role match submit-payment / buy / send / delete, and every system capability marked
-  `.confirm`, require `ConfirmationGate` approval.
-- A new utterance cancels the running task (no input is sent after cancel).
-- Step budget (default 12) and `no_effect` twice in a row → stop.
-- Uncertain actions are never repeated blind (upstream rule).
+- Secure text fields are never offered and their values never leave Hands.
+- Taps whose label contains buy, pay, send, delete, book, call, … and any Shortcut run need confirmation.
+  Hands speaks the question; "Hey Siri, Computah yes" approves; 45 s silence declines.
+- Localhost API requires the pairing token (any app on the phone can reach localhost). Server binds loopback only.
+- A new command cancels the current one; nothing is sent after cancellation.
+- Step budget 15; two consecutive `no_effect` steps stop the task. Uncertain input is never repeated blind.
 
 ## Testing
 
-- Core: Swift Testing with a scripted fake `ChoiceModel` and fake `BrowserDriver` — routing, value extraction,
-  safety gating, budget/stop conditions, Jev wire encoding/decoding, option splitting.
-- Kit: compile check against the macOS SDK (`swift build`). iOS UI requires Xcode — not verifiable on this machine.
+- `swift test`: 34 Swift Testing tests over Core with fake model, screen and transport — the Spotify flow, routing,
+  value extraction, safety gating, confirmation via the API, cancellation, step limits, wire format, splitting, HTTP framing.
+- Kit compiles against the macOS SDK (FoundationModels, Speech, Network, AVFoundation).
+- App intents type-check against the macOS SDK. SwiftUI views and the Hands target need Xcode and a device.
 
 ## Out of scope for v1
 
-Conversation relationship (replace/revise/append), multi-tab browsing, background execution, Deepgram streaming.
+Kev on-device port, conversation follow-ups ("no, the other one"), vision for apps with empty accessibility trees,
+Android (AccessibilityService would replace Hands).
