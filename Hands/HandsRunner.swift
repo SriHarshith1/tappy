@@ -17,9 +17,25 @@ final class HandsRunner: XCTestCase {
             jevKey: env["TYPESAFE_API_KEY"], kevURL: env["KEV_URL"].flatMap(URL.init(string:)))
         let speaker = Speaker()
         let driver = XCUIScreenDriver(catalog: .standard)
+        // Recipes, the telemetry queue and the install ID live in the App Group container next to the token.
+        let container = Pairing.container
+        let recipes = FileRecipeStore(url: container.appending(path: "recipes.json"))
+        let queue = TelemetryQueue(url: container.appending(path: "telemetry.jsonl"))
+        let installID = InstallID.load(at: container.appending(path: "install-id"))
         let service = AgentService(settings: settings, speak: { speaker.say($0) }) { settings, gate in
-            AgentLoop(model: try ModelFactory.make(settings), screen: driver, gate: gate,
-                      maxActionOptions: settings.primary == .jev ? 160 : 64)
+            let loop = AgentLoop(model: try ModelFactory.make(settings), screen: driver, gate: gate,
+                                 maxActionOptions: settings.primary == .jev ? 160 : 64)
+            return TaskPipeline(loop: loop, store: recipes, telemetry: queue, installID: installID)
+        }
+        // Upload is opt-in: only with a collection endpoint configured.
+        if let endpoint = env["COMPUTAH_TELEMETRY_URL"].flatMap(URL.init(string:)) {
+            let uploader = TelemetryUploader(queue: queue, endpoint: endpoint, apiKey: env["COMPUTAH_TELEMETRY_KEY"])
+            Task.detached {
+                while !Task.isCancelled {
+                    _ = try? await uploader.flush()
+                    try? await Task.sleep(for: .seconds(300))
+                }
+            }
         }
         let server = HandsServer(router: HandsRouter(service: service, token: token))
         try server.start()

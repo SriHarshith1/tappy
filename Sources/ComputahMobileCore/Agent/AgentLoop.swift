@@ -25,11 +25,24 @@ public enum AgentEvent: Sendable, Equatable, Codable {
     case awaitingConfirmation(String)
     case acted(String)
     case verified(String)
+    /// The pipeline sorted the request: `oneOff`, `safe` or `needsReview`.
+    case classified(String)
+    /// A saved recipe matched the request and is being replayed.
+    case replaying(String)
+    /// The replay stopped matching the screen; Kev takes over from here.
+    case fellBack(String)
+    /// Attempt number that is starting after a failed attempt.
+    case retrying(Int)
     case finished(AgentOutcome)
 }
 
+/// Anything Hands can run for one spoken command.
+public protocol AgentRunner: Sendable {
+    func run(_ command: String, events: @escaping @Sendable (AgentEvent) -> Void) async -> AgentOutcome
+}
+
 /// Observe → decide → check → act → verify, bounded by `maxSteps`. Runs inside Hands.
-public struct AgentLoop: Sendable {
+public struct AgentLoop: AgentRunner {
     public let model: any ChoiceModel
     public let screen: any ScreenDriver
     public let catalog: Catalog
@@ -50,16 +63,27 @@ public struct AgentLoop: Sendable {
         self.maxActionOptions = maxActionOptions
     }
 
-    public func run(_ command: String, events: @Sendable (AgentEvent) -> Void = { _ in }) async -> AgentOutcome {
-        let outcome = await execute(command, events: events)
+    public func run(_ command: String, events: @escaping @Sendable (AgentEvent) -> Void = { _ in }) async -> AgentOutcome {
+        let outcome = await runTraced(command, events: events).outcome
         events(.finished(outcome))
         return outcome
     }
 
-    private func execute(_ command: String, events: @Sendable (AgentEvent) -> Void) async -> AgentOutcome {
+    /// The outcome plus every step that visibly worked, as recipe steps with literal values.
+    /// `progress` is what earlier attempts or a replay already did, so the loop continues instead of restarting.
+    public func runTraced(_ command: String, progress start: [String] = [],
+                          events: @Sendable (AgentEvent) -> Void = { _ in })
+        async -> (outcome: AgentOutcome, trace: [RecipeStep], progress: [String]) {
+        var trace: [RecipeStep] = []
+        var progress = start
+        let outcome = await execute(command, progress: &progress, trace: &trace, events: events)
+        return (outcome, trace, progress)
+    }
+
+    private func execute(_ command: String, progress: inout [String], trace: inout [RecipeStep],
+                         events: @Sendable (AgentEvent) -> Void) async -> AgentOutcome {
         let source = SourceTokens(command)
         guard !source.tokens.isEmpty else { return .uncertain("The request was empty.") }
-        var progress: [String] = []
         var noEffect = 0
         do {
             for _ in 0..<maxSteps {
@@ -69,7 +93,7 @@ public struct AgentLoop: Sendable {
 
                 let step = try await decide(source: source, screen: before, progress: progress)
                 try Task.checkCancellation()
-                guard case .act(let action, let summary) = step else {
+                guard case .act(let action, let summary, let recorded) = step else {
                     if case .abstain(let reason) = step { return .uncertain(reason) }
                     return .completed(progress.last ?? "Nothing needed to change")
                 }
@@ -87,10 +111,12 @@ public struct AgentLoop: Sendable {
                 switch try await verify(source: source, before: before, after: after, summary: summary, progress: progress) {
                 case "complete":
                     events(.verified("complete"))
+                    trace.append(recorded)
                     return .completed(summary)
                 case "progress":
                     events(.verified("progress"))
                     noEffect = 0
+                    trace.append(recorded)
                     progress.append(summary)
                 default:
                     events(.verified("no effect"))
@@ -113,7 +139,7 @@ public struct AgentLoop: Sendable {
     enum Step {
         case done
         case abstain(String)
-        case act(ScreenAction, String)
+        case act(ScreenAction, String, RecipeStep)
     }
 
     static func name(_ element: ScreenElement) -> String {
@@ -181,33 +207,36 @@ public struct AgentLoop: Sendable {
             guard let id = answers["app"]?.choice, let app = catalog.apps.first(where: { $0.bundleID == id }) else {
                 return .abstain("I couldn't tell which app to open.")
             }
-            return id == "com.apple.springboard" ? .act(.home, "go to the Home Screen") : .act(.openApp(bundleID: id), "open \(app.name)")
+            return id == "com.apple.springboard" ? .act(.home, "go to the Home Screen", .home)
+                : .act(.openApp(bundleID: id), "open \(app.name)", .openApp(bundleID: id))
         case "open_link":
             guard let id = answers["link"]?.choice, let link = catalog.links.first(where: { $0.id == id }) else {
                 return .abstain("No shortcut link fits.")
             }
             guard let url = link.url(value: value) else { return .abstain("\(id) needs words from the request.") }
-            return .act(.openURL(url), "open \(link.takesValue ? "\(id) for “\(value ?? "")”" : id)")
+            return .act(.openURL(url), "open \(link.takesValue ? "\(id) for “\(value ?? "")”" : id)",
+                        .openLink(id: id, value: link.takesValue ? value.map(RecipeText.literal) : nil))
         default:
             guard let choice = answers["action"]?.choice else { return .abstain("Nothing on this screen matches.") }
             switch choice {
-            case "swipe_up": return .act(.swipe(.up), "scroll down")
-            case "swipe_down": return .act(.swipe(.down), "scroll up")
-            case "back": return .act(.back, "go back")
+            case "swipe_up": return .act(.swipe(.up), "scroll down", .swipe(.up))
+            case "swipe_down": return .act(.swipe(.down), "scroll up", .swipe(.down))
+            case "back": return .act(.back, "go back", .back)
             default: break
             }
             guard let cut = choice.lastIndex(of: "_") else { return .abstain("I got an action I don't recognize.") }
             let id = String(choice[..<cut]), op = choice[choice.index(after: cut)...]
             guard let element = screen.element(id), SafetyPolicy.isOffered(element) else { return .abstain("That control is gone.") }
             let name = Self.name(element)
+            let match = ElementMatch(element)
             switch op {
             case "type":
                 guard let value else { return .abstain("I couldn't find the text to type in your request.") }
-                return .act(.type(elementID: id, text: value), "type “\(value)” into \(name)")
+                return .act(.type(elementID: id, text: value), "type “\(value)” into \(name)", .type(match, .literal(value)))
             case "submit":
-                return .act(.submit(elementID: id), "press Return in \(name)")
+                return .act(.submit(elementID: id), "press Return in \(name)", .submit(match))
             default:
-                return .act(.tap(elementID: id), "tap \(name)")
+                return .act(.tap(elementID: id), "tap \(name)", .tap(match))
             }
         }
     }

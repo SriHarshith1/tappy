@@ -1,0 +1,134 @@
+# Task pipeline: classify, cache, Kev loop, evals, telemetry
+
+Date: 2026-11-29
+Status: implemented (Core, tests). Hands and App targets type-check; not run on a device.
+Source: the "Revised flow" whiteboard (Computah Mobile architecture board)
+
+## Goal
+
+Put a pipeline around the existing `AgentLoop` so that Computah:
+
+1. sorts every request before it acts,
+2. replays tasks it already knows without a model call,
+3. asks the user before risky work,
+4. stops after a fixed number of failed tries,
+5. sends anonymous telemetry that helps to improve the agent for all users.
+
+The `AgentLoop` (observe → decide → confirm → act → verify) stays the core. It does not change its behavior.
+
+## Flow
+
+```
+voice → speech to text → classify
+   ├─ one-off / research ───────────────────────────────┐
+   ├─ safe and repeatable ──┐                           │
+   └─ needs review → user approves plan ─┐              │
+                                         ▼              │
+                                 recipe in cache?       │
+                          hit ─┘           └─ miss      │
+                           ▼                   ▼        ▼
+                 replay recipe ──diverged──▶ Kev loop (max 3 tries)
+                           │                   │
+                           ▼                   ▼
+                     evals: task done? ◀───────┘
+                  done ─┘        └─ not done after 3 tries → "not in my current capabilities"
+                    ▼
+        save recipe (not for one-off) → telemetry
+```
+
+## Components
+
+All new code is in `Sources/ComputahMobileCore/Pipeline/`. It is pure Swift with no UIKit, so `swift test` covers it on the Mac.
+
+### 1. TaskClassifier
+
+Output: `TaskClass` = `oneOff`, `safe` or `needsReview`.
+
+- **Rules first.** Risky words (pay, buy, book, send, delete, transfer, ticket, flight, train, hotel, message, email …) always give `needsReview`. Research words (research, find out, explain, compare, summarize, write, draft, ask Claude or ChatGPT …) give `oneOff`. Rules can never be overruled to a lower risk.
+- **Then Kev**, when a model is configured. Kev answers one choice question. Kev can raise the risk (`safe` → `needsReview`) or mark `safe` as `oneOff`. Kev cannot lower `needsReview`.
+- **Low confidence.** If Kev's confidence is under 0.6 for a `safe` answer, the result is `needsReview`.
+- If Kev fails (network, quota), the rules result stands.
+
+### 2. Recipe and RecipeStore (the cache)
+
+A recipe is the navigation of a task that succeeded, with the request values replaced by slots.
+
+- `template`: the normalized request with slots, for example `play {s0} on spotify`.
+- `steps`: `openApp`, `openLink(id, text?)`, `tap(match)`, `type(match, text)`, `submit(match)`, `swipe`, `back`, `home`.
+- `ElementMatch` = element role + label. Element IDs change between snapshots, so the replay finds elements by role and label.
+- `RecipeText` = `literal(String)` or `slot(String)`.
+
+Template building: each typed or link value comes from a span of the request (the loop only types source spans). The builder finds that span in the request tokens and replaces it with `{sN}`. The same value gives the same slot.
+
+Matching: the normalized request tokens are matched against the template tokens. A slot takes one or more tokens. The slot value is the original text of those tokens, with wrapping quotes removed.
+
+Storage: `RecipeStore` protocol. `MemoryRecipeStore` for tests, `FileRecipeStore` (one JSON file in the App Group container) on the phone. Saving a recipe with the same template replaces the old one and keeps its use count.
+
+Scope (decision): recipes are saved for `safe` and `needsReview` tasks. They are never saved or looked up for `oneOff` tasks.
+
+### 3. RecipeReplayer
+
+Runs the recipe steps on the current screen, with no model call.
+
+- Before each step it takes a snapshot and finds the element by `ElementMatch`. If the element is not there (sold out, pop-up, app update), the replay **diverges**. It returns the steps it already did, and the Kev loop continues from that screen with that progress.
+- Every step still goes through `SafetyPolicy.needsConfirmation` and the `ConfirmationGate`. So a cached booking still stops at the payment tap.
+- A declined confirmation ends the task. It does not fall back to Kev.
+
+### 4. Plan review (needs review only)
+
+Before any action, the pipeline asks the gate once:
+- with a recipe: "follow this plan: open MakeMyTrip, type “Mumbai” into …, …?"
+- without a recipe: "start on “book a train to Mumbai”? I will ask again before I pay, book or send."
+
+If the user says no, the outcome is `declined` and nothing is touched. Risky taps inside the run still ask again.
+
+### 5. Evals: task done?
+
+- Kev path: the loop's existing verify step (`complete` / `progress` / `no_effect`) is the eval. The loop returns `completed` only after a `complete` verify.
+- Cache path: `TaskEvaluator` asks the model once: "Does the screen now show the whole request done?" If not, the Kev loop continues from there (this uses attempt 1).
+
+### 6. Retries (decision: continue from the current screen)
+
+The Kev loop runs at most 3 attempts. Only an `uncertain` outcome starts a new attempt. `declined`, `cancelled` and `failed` end the task at once. Each new attempt starts on the current screen and keeps the list of steps that worked. After 3 attempts the outcome is `uncertain("That is not in my current capabilities yet.")`.
+
+### 7. Telemetry (decision: anonymous, collected from all users)
+
+Goal: improve the agent from real use, with no user data.
+
+`TelemetryRecord` holds:
+- a random install ID (a UUID made on first run, not linked to the Apple ID or the phone),
+- the task class, the path (`cache`, `kev`, `cache+kev`), the attempt count,
+- the outcome kind (`completed`, `uncertain`, `declined`, `cancelled`, `failed`),
+- the duration and the model name,
+- the step list as **shapes only**: action kind, element role, app bundle ID, and whether a confirmation was asked.
+
+It **never** holds the request text, typed text, slot values, element labels, or screen text.
+
+Delivery:
+- `TelemetryQueue` appends each record as one JSON line to a local file.
+- `TelemetryUploader` sends the queue in batches to a configured HTTPS endpoint and clears the lines it sent. The endpoint and opt-in are settings. Upload is **off** until the user turns it on and an endpoint is set.
+- The backend DB is not chosen yet. Any endpoint that accepts a JSON array of records works (for example a Supabase table behind an edge function). Failed runs in the DB become new eval cases.
+
+## Events
+
+New `AgentEvent` cases: `classified(String)`, `replaying(String)`, `fellBack(String)`, `retrying(Int)`. The app's event list shows them.
+
+## Wiring
+
+- New protocol `AgentRunner`. `AgentLoop` and `TaskPipeline` both conform.
+- `AgentService.LoopFactory` returns `any AgentRunner`.
+- `HandsRunner` builds a `TaskPipeline` with a `FileRecipeStore` and a `TelemetryQueue` in the App Group container.
+
+## Tests
+
+- Classifier: rules, Kev raise, Kev cannot lower, low confidence, Kev failure.
+- Recipe: template building, matching with slots, quotes, no match.
+- Replayer: full replay, divergence, confirmation on risky taps.
+- Pipeline: cache hit with no loop model calls, miss → save recipe, one-off is never cached, plan declined touches nothing, 3 failed tries → capability message, divergence → Kev continues.
+- Telemetry: records hold no request text or labels; uploader sends and clears.
+
+## Not in scope
+
+- Choosing and hosting the telemetry backend.
+- The on-device Kev MLX port.
+- Building the Hands and App targets in Xcode (needs `xcode-select` set to Xcode).

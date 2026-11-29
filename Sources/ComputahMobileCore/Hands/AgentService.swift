@@ -38,7 +38,7 @@ public struct AgentStatus: Sendable, Equatable, Codable {
 
 /// Owns the running task inside Hands. A new command cancels the old one; no input is sent after cancellation.
 public actor AgentService {
-    public typealias LoopFactory = @Sendable (ModelSettings, any ConfirmationGate) throws -> AgentLoop
+    public typealias LoopFactory = @Sendable (ModelSettings, any ConfirmationGate) throws -> any AgentRunner
 
     private let makeLoop: LoopFactory
     private let speak: @Sendable (String) -> Void

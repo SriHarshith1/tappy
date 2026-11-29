@@ -136,6 +136,10 @@ struct ContentView: View {
         case .awaitingConfirmation(let s): "ask   · \(s)"
         case .acted(let s): "did   · \(s)"
         case .verified(let s): "check · \(s)"
+        case .classified(let s): "sort  · \(s)"
+        case .replaying(let s): "cache · \(s)"
+        case .fellBack(let s): "kev   · \(s)"
+        case .retrying(let n): "retry · try \(n)"
         case .finished(let o): "end   · \(o.spoken)"
         }
     }

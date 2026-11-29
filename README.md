@@ -34,6 +34,20 @@ element. Text to type is cut from your own words by token position.
 
 Architecture diagram and walk-through: [docs/specs/2026-10-14-computah-mobile-design.md](docs/specs/2026-10-14-computah-mobile-design.md).
 
+### Task pipeline
+
+The loop above runs inside a pipeline (`Sources/ComputahMobileCore/Pipeline`):
+
+1. **Classify**: word rules, then Kev, sort each request as one-off, safe or needs review. Rules always win on risk.
+2. **Review**: for a needs-review task, you approve the plan before anything is touched.
+3. **Recipe cache**: a task that worked is saved as a recipe with slots (`play {s0} on spotify`). The next matching request
+   replays it with no model call. Risky taps still ask you. If the screen changes, Kev continues from that step.
+4. **Kev loop**: at most 3 tries, each from the current screen. Then: "That is not in my current capabilities yet."
+5. **Telemetry**: anonymous step shapes and outcomes go to a local queue. They are uploaded only when
+   `COMPUTAH_TELEMETRY_URL` is set. No request text, typed text or screen labels.
+
+Spec: [docs/specs/2026-11-29-task-pipeline-design.md](docs/specs/2026-11-29-task-pipeline-design.md).
+
 ## Layout
 
 | Path | What |

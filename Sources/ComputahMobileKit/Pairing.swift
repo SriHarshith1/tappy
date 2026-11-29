@@ -6,6 +6,12 @@ import Security
 public enum Pairing {
     public static let appGroup = "group.computah.mobile"
 
+    /// The shared container, or a temporary folder when the App Group is missing (simulator without signing).
+    public static var container: URL {
+        FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroup)
+            ?? FileManager.default.temporaryDirectory.appending(path: "computah")
+    }
+
     static var file: URL? {
         FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroup)?.appending(path: "hands-token")
     }

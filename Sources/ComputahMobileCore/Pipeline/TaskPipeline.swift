@@ -1,0 +1,124 @@
+import Foundation
+
+/// classify → (review plan) → recipe cache → replay or Kev loop (max attempts) → evals → save recipe → telemetry.
+/// See docs/specs/2026-11-29-task-pipeline-design.md.
+public struct TaskPipeline: AgentRunner {
+    public static let capabilityMessage = "That is not in my current capabilities yet."
+
+    public let loop: AgentLoop
+    public let classifier: TaskClassifier
+    public let store: (any RecipeStore)?
+    public let telemetry: any TelemetrySink
+    public let installID: String
+    public var maxAttempts: Int
+
+    public init(loop: AgentLoop, classifier: TaskClassifier? = nil, store: (any RecipeStore)? = nil,
+                telemetry: any TelemetrySink = NoTelemetry(), installID: String = "", maxAttempts: Int = 3) {
+        self.loop = loop
+        self.classifier = classifier ?? TaskClassifier(model: loop.model)
+        self.store = store
+        self.telemetry = telemetry
+        self.installID = installID
+        self.maxAttempts = maxAttempts
+    }
+
+    public func run(_ command: String, events: @escaping @Sendable (AgentEvent) -> Void = { _ in }) async -> AgentOutcome {
+        let started = Date()
+        let confirmations = Counter()
+        let counted: @Sendable (AgentEvent) -> Void = { event in
+            if case .awaitingConfirmation = event { confirmations.add() }
+            events(event)
+        }
+        var run = Run()
+        let outcome = await execute(command, run: &run, events: counted)
+        events(.finished(outcome))
+        telemetry.record(TelemetryRecord(installID: installID, taskClass: run.taskClass, path: run.path, attempts: run.attempts,
+                                         outcome: outcome, seconds: Date().timeIntervalSince(started), model: loop.model.name,
+                                         confirmations: confirmations.value, steps: run.steps))
+        return outcome
+    }
+
+    struct Run {
+        var taskClass = TaskClass.safe
+        var path = "kev"
+        var attempts = 0
+        var steps: [RecipeStep] = []
+    }
+
+    private func execute(_ command: String, run: inout Run, events: @escaping @Sendable (AgentEvent) -> Void) async -> AgentOutcome {
+        let taskClass = await classifier.classify(command)
+        run.taskClass = taskClass
+        events(.classified(taskClass.rawValue))
+        if Task.isCancelled { return .cancelled }
+
+        let cached = taskClass == .oneOff ? nil : store?.lookup(command)
+
+        // Needs review: the user approves the plan before anything is touched.
+        if taskClass == .needsReview {
+            let plan = cached.map { "follow this plan: \($0.recipe.plan(slots: $0.slots, catalog: loop.catalog))" }
+                ?? "start on “\(command)”. I will ask again before I pay, book or send"
+            events(.awaitingConfirmation(plan))
+            guard await loop.gate.confirm(plan) else { return Task.isCancelled ? .cancelled : .declined("start that task") }
+        }
+
+        var progress: [String] = []
+
+        // Cache hit: replay with no model call, then one eval.
+        if let cached {
+            run.path = "cache"
+            events(.replaying(cached.recipe.template))
+            switch await RecipeReplayer(screen: loop.screen, gate: loop.gate, catalog: loop.catalog).replay(cached, events: events) {
+            case .finished(let done, let summaries):
+                run.steps = done
+                progress = summaries
+                let screen = (try? await loop.screen.snapshot()) ?? .home
+                if await TaskEvaluator(model: loop.model).isDone(command, screen: screen, progress: summaries) {
+                    events(.verified("complete"))
+                    store?.save(Recipe.make(command: command, steps: done, taskClass: taskClass))
+                    return .completed(summaries.last ?? "Nothing needed to change")
+                }
+                events(.fellBack("the replay did not finish the task"))
+            case .diverged(let done, let summaries, let reason):
+                run.steps = done
+                progress = summaries
+                events(.fellBack(reason))
+            case .declined(let summary):
+                return .declined(summary)
+            case .cancelled:
+                return .cancelled
+            case .failed(let detail):
+                return .failed(detail)
+            }
+            run.path = "cache+kev"
+        }
+
+        // Kev loop, at most `maxAttempts`, each continuing from the current screen and the steps that worked.
+        for attempt in 1...max(1, maxAttempts) {
+            if attempt > 1 { events(.retrying(attempt)) }
+            run.attempts = attempt
+            let (outcome, trace, after) = await loop.runTraced(command, progress: progress, events: events)
+            run.steps += trace
+            progress = after
+            switch outcome {
+            case .completed:
+                if taskClass != .oneOff, !run.steps.isEmpty {
+                    store?.save(Recipe.make(command: command, steps: run.steps, taskClass: taskClass))
+                }
+                return outcome
+            case .uncertain:
+                if Task.isCancelled { return .cancelled }
+                continue
+            case .declined, .cancelled, .failed:
+                return outcome
+            }
+        }
+        return .uncertain(Self.capabilityMessage)
+    }
+}
+
+final class Counter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+    var value: Int { lock.withLock { count } }
+    func add() { lock.withLock { count += 1 } }
+}
