@@ -141,10 +141,34 @@ After a phone restart, run `scripts/start-hands.sh` again.
 
 ```bash
 swift build        # Core and Kit (macOS SDK)
-swift test         # 34 tests with fake screens and models
+swift test         # 106 tests with fake screens and models
 ```
 
 The Hands and App targets build only in Xcode for an iOS device.
+
+## Yet to do
+
+The order is Mac first, then the iOS Simulator, then a real iPhone.
+
+**Mac**
+- [ ] Verify the YouTube video pick in a browser (the search works, the result tap is not tested yet).
+- [ ] Verify the Spotify desktop app (Electron web content) end to end.
+- [ ] More playbooks for common Mac apps (Messages, Notes, Calendar).
+
+**iPhone**
+- [ ] Generate the Xcode project (`project.yml`) and build the Hands and App targets.
+- [ ] Run the benchmark tasks in the iOS Simulator.
+- [ ] Test on a real iPhone with "Hey Siri, ask Tappy".
+- [ ] Run Kev on the phone itself (a Swift port of Kev's MLX model code).
+
+**Models**
+- [ ] Run the Colab notebook (`training/planner-distill-colab.ipynb`) to distill the 4B planner into 0.8B.
+- [ ] Import the result with `scripts/import-planner.sh` and compare it with the 4B on the benchmark.
+- [ ] Train a Tappy adapter for Kev 0.8B from the exported decision traces.
+
+**Agent**
+- [ ] A scratchpad that carries results from one sub-goal to the next ("find X, then save it to Notes").
+- [ ] Task templates for multi-step tasks that need review (bookings, payments).
 
 ## Limits
 
