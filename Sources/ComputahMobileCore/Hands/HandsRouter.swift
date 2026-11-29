@@ -76,7 +76,7 @@ public struct HandsRouter: Sendable {
     }
 }
 
-/// Talks to Hands from the Computah app and its Siri intents.
+/// Talks to Hands from the Tappy app and its Siri intents.
 public struct HandsClient: Sendable {
     public var baseURL: URL
     public var token: String

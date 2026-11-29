@@ -1,11 +1,11 @@
-# Computah Mobile
+# Tappy
 
 Control your iPhone with your voice, beyond what Siri can do.
 
-Say "Hey Siri, ask Computah", then "play Telugu songs on Spotify". Computah reads what is on screen, a decision model
-picks the next tap, Computah makes it and checks the result, step by step, until the song plays.
+Say "Hey Siri, ask Tappy", then "play Telugu songs on Spotify". Tappy reads what is on screen, a decision model
+picks the next tap, Tappy makes it and checks the result, step by step, until the song plays.
 
-Based on [Computah for Mac](https://github.com/musubipapi/computah). The decision model is Jared Palmer's open
+A side project inspired by [Computah for Mac](https://github.com/musubipapi/computah). The decision model is Jared Palmer's open
 **[Kev 0.8B](https://github.com/jaredpalmer/kev)** (`jaredpalmer/kev-0.8b`, served from your Mac), with Apple's
 on-device model as an offline fallback. TypeSafe's hosted Jev still works as an option.
 
@@ -17,8 +17,8 @@ Taps that buy, send, delete, book or call wait for your "yes".
 
 ```mermaid
 flowchart LR
-    S["Hey Siri, ask Computah"] --> I["App Intent"]
-    M["Computah app<br/>mic or typing"] --> C
+    S["Hey Siri, ask Tappy"] --> I["App Intent"]
+    M["Tappy app<br/>mic or typing"] --> C
     I --> C["HandsClient"]
     C -- "localhost:8100 + token" --> H
     subgraph H["Hands (UI-test runner on the iPhone)"]
@@ -29,7 +29,7 @@ flowchart LR
     A --> APP["Spotify, WhatsApp, Settings…"]
 ```
 
-Every step, Computah turns the screen into a numbered list of choices (`e7_tap: Tap the cell "Top Telugu Hits"`) and
+Every step, Tappy turns the screen into a numbered list of choices (`e7_tap: Tap the cell "Top Telugu Hits"`) and
 asks the model to pick one. The model never writes free text or coordinates; code maps its answer back to a real
 element. Text to type is cut from your own words by token position.
 
@@ -53,6 +53,9 @@ Spec: [docs/specs/2026-11-29-task-pipeline-design.md](docs/specs/2026-11-29-task
 
 ## Layout
 
+The app was first called Computah Mobile. The code modules (`ComputahMobileCore`, `ComputahMobileKit`) and the
+`COMPUTAH_*` settings keep that first name.
+
 | Path | What |
 | --- | --- |
 | `Sources/ComputahMobileCore` | Agent loop, System One client (Jev/Kev), safety, Hands API. Foundation only. |
@@ -66,18 +69,18 @@ Spec: [docs/specs/2026-11-29-task-pipeline-design.md](docs/specs/2026-11-29-task
 
 You need a Mac with Xcode 26+, an iPhone on iOS 26+, and an Apple ID.
 
-1. `brew install xcodegen && xcodegen`, then open `ComputahMobile.xcodeproj`.
-2. In `project.yml` set `bundleIdPrefix` and `DEVELOPMENT_TEAM`, and rename `group.computah.mobile` to an App Group
+1. `brew install xcodegen && xcodegen`, then open `Tappy.xcodeproj`.
+2. In `project.yml` set `bundleIdPrefix` and `DEVELOPMENT_TEAM`, and rename `group.tappy.mobile` to an App Group
    you own (also in `Sources/ComputahMobileKit/Pairing.swift`). Run `xcodegen` again.
 3. On the iPhone: Settings → Privacy & Security → Developer Mode → On.
-4. Run the **Computah** scheme on the phone once to install the app.
+4. Run the **Tappy** scheme on the phone once to install the app.
 5. Serve the decision model, Kev 0.8B:
    - Run `scripts/serve-kev.sh` on your Mac. It serves `jaredpalmer/kev-0.8b` (any Apple Silicon Mac; validated
      context 8,192 tokens). `MODEL=jaredpalmer/kev-4b` picks a larger Kev.
    - `cp .env.example .env` and set `KEV_URL=http://<mac-ip>:8009`.
    - Optional instead: hosted Jev with `TYPESAFE_API_KEY` and `COMPUTAH_MODEL=jev`.
 6. `scripts/start-hands.sh`. When the phone says "Hands is ready" you can unplug it.
-7. Open Computah once so it pairs, choose the model in Settings, then try "Hey Siri, ask Computah".
+7. Open Tappy once so it pairs, choose the model in Settings, then try "Hey Siri, ask Tappy".
 
 After a phone restart, run `scripts/start-hands.sh` again.
 
@@ -85,9 +88,9 @@ After a phone restart, run `scripts/start-hands.sh` again.
 
 | Say | Does |
 | --- | --- |
-| "Ask Computah" | Siri asks "What should I do?", then Computah does it |
-| "Computah yes" | Approves the action Computah asked about |
-| "Computah stop" | Cancels the current task |
+| "Ask Tappy" | Siri asks "What should I do?", then Tappy does it |
+| "Tappy yes" | Approves the action Tappy asked about |
+| "Tappy stop" | Cancels the current task |
 
 ## Development
 

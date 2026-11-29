@@ -1,7 +1,7 @@
 # Generate the Xcode project with XcodeGen: `brew install xcodegen && xcodegen`
-name: ComputahMobile
+name: Tappy
 options:
-  bundleIdPrefix: com.example.computah   # change to your own reverse-DNS prefix
+  bundleIdPrefix: com.example.tappy   # change to your own reverse-DNS prefix
   deploymentTarget:
     iOS: "26.0"
 settings:
@@ -13,7 +13,7 @@ packages:
   ComputahMobile:
     path: .
 targets:
-  Computah:
+  Tappy:
     type: application
     platform: iOS
     sources: [App]
@@ -23,17 +23,17 @@ targets:
       - package: ComputahMobile
         product: ComputahMobileKit
     entitlements:
-      path: App/Computah.entitlements
+      path: App/Tappy.entitlements
       properties:
-        com.apple.security.application-groups: [group.computah.mobile]
+        com.apple.security.application-groups: [group.tappy.mobile]
     info:
       path: App/Info.plist
       properties:
-        CFBundleDisplayName: Computah
+        CFBundleDisplayName: Tappy
         UILaunchScreen: {}
-        NSMicrophoneUsageDescription: Computah listens when you tap the microphone, and turns speech into text on your iPhone.
+        NSMicrophoneUsageDescription: Tappy listens when you tap the microphone, and turns speech into text on your iPhone.
         NSSpeechRecognitionUsageDescription: Speech is transcribed on your iPhone to understand your request.
-        NSLocalNetworkUsageDescription: Computah talks to Hands on this iPhone and, if you choose Kev, to your Kev server on your network.
+        NSLocalNetworkUsageDescription: Tappy talks to Hands on this iPhone and, if you choose Kev, to your Kev server on your network.
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
   Hands:
@@ -41,7 +41,7 @@ targets:
     platform: iOS
     sources: [Hands]
     dependencies:
-      - target: Computah
+      - target: Tappy
       - package: ComputahMobile
         product: ComputahMobileCore
       - package: ComputahMobile
@@ -49,7 +49,7 @@ targets:
     entitlements:
       path: Hands/Hands.entitlements
       properties:
-        com.apple.security.application-groups: [group.computah.mobile]
+        com.apple.security.application-groups: [group.tappy.mobile]
     info:
       path: Hands/Info.plist
       properties:
@@ -57,18 +57,18 @@ targets:
           NSAllowsLocalNetworking: true
     settings:
       base:
-        TEST_TARGET_NAME: Computah
+        TEST_TARGET_NAME: Tappy
 schemes:
-  Computah:
+  Tappy:
     build:
       targets:
-        Computah: all
+        Tappy: all
     run:
       config: Debug
   Hands:
     build:
       targets:
-        Computah: all
+        Tappy: all
         Hands: [test]
     test:
       config: Debug

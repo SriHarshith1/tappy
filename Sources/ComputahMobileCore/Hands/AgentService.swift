@@ -114,7 +114,7 @@ public actor AgentService {
         guard mine == generation, !Task.isCancelled else { return false }
         resolve(false)
         status.pendingConfirmation = summary
-        speak("Should I \(summary)? Say, Hey Siri, Computah yes.")
+        speak("Should I \(summary)? Say, Hey Siri, Tappy yes.")
         let timeout = confirmationTimeout
         let timer = Task { [weak self] in
             try? await Task.sleep(for: timeout)

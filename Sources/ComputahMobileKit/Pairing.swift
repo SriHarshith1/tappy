@@ -1,15 +1,15 @@
 import Foundation
 import Security
 
-/// The token Hands and the Computah app share, stored in their common App Group container.
+/// The token Hands and the Tappy app share, stored in their common App Group container.
 /// Hands creates it on first start; the app and Siri intents read it.
 public enum Pairing {
-    public static let appGroup = "group.computah.mobile"
+    public static let appGroup = "group.tappy.mobile"
 
     /// The shared container, or a temporary folder when the App Group is missing (simulator without signing).
     public static var container: URL {
         FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroup)
-            ?? FileManager.default.temporaryDirectory.appending(path: "computah")
+            ?? FileManager.default.temporaryDirectory.appending(path: "tappy")
     }
 
     static var file: URL? {

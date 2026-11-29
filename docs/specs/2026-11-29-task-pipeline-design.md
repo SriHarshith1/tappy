@@ -2,6 +2,7 @@
 
 Date: 2026-11-29
 Status: implemented (Core, tests). Hands and App targets type-check; not run on a device.
+Note: the app was renamed from Computah Mobile to Tappy on 2026-11-29. Code module names keep the first name.
 Source: the "Revised flow" whiteboard (Computah Mobile architecture board)
 
 ## Goal

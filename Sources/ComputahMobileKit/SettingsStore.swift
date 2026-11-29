@@ -37,6 +37,6 @@ public enum SettingsStore {
 
     public struct HandsUnavailable: Error, LocalizedError {
         public init() {}
-        public var errorDescription: String? { "Hands isn't paired. Start Hands from your Mac, then open Computah." }
+        public var errorDescription: String? { "Hands isn't paired. Start Hands from your Mac, then open Tappy." }
     }
 }

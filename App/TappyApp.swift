@@ -3,7 +3,7 @@ import ComputahMobileCore
 import ComputahMobileKit
 
 @main
-struct ComputahApp: App {
+struct TappyApp: App {
     var body: some Scene {
         WindowGroup { ContentView() }
     }
@@ -120,7 +120,7 @@ struct ContentView: View {
                 }
             }
             .padding()
-            .navigationTitle("Computah")
+            .navigationTitle("Tappy")
             .toolbar { Button { showSettings = true } label: { Image(systemName: "gearshape") } }
             .sheet(isPresented: $showSettings) { SettingsView(model: model) }
         }
@@ -149,7 +149,7 @@ struct StatusCard: View {
     let status: AgentStatus
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(status.command ?? "Say “Hey Siri, ask Computah”").font(.title3.weight(.semibold))
+            Text(status.command ?? "Say “Hey Siri, ask Tappy”").font(.title3.weight(.semibold))
             Text(status.running ? "Working…" : status.outcome?.spoken ?? "Ready")
                 .foregroundStyle(.secondary)
             Text("Model: \(status.settings.rawValue)").font(.caption.monospaced()).foregroundStyle(.tertiary)

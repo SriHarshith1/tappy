@@ -2,7 +2,7 @@ import XCTest
 import ComputahMobileCore
 
 /// `ScreenDriver` over XCUITest: reads the foreground app's accessibility tree and sends taps, typing and gestures.
-/// XCUITest may drive any app on the device, which is what lets Computah act beyond Siri.
+/// XCUITest may drive any app on the device, which is what lets Tappy act beyond Siri.
 final class XCUIScreenDriver: ScreenDriver, @unchecked Sendable {
     private static let springboard = "com.apple.springboard"
     private let catalog: Catalog

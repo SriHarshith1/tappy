@@ -6,7 +6,7 @@ public enum ModelFactory {
     public enum Failure: Error, LocalizedError {
         case missing(String)
         public var errorDescription: String? {
-            switch self { case .missing(let what): "Set \(what) in Computah's settings first." }
+            switch self { case .missing(let what): "Set \(what) in Tappy's settings first." }
         }
     }
 

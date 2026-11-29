@@ -254,7 +254,7 @@ import Testing
         #expect(await router.handle(method: "POST", path: "/confirm", headers: auth, body: Data(#"{"approve":true}"#.utf8)).status == 200)
         await svc.wait()
         #expect(await svc.current().outcome == .completed("tap “Buy Premium”"))
-        #expect(spoken.items.first == "Should I tap “Buy Premium”? Say, Hey Siri, Computah yes.")
+        #expect(spoken.items.first == "Should I tap “Buy Premium”? Say, Hey Siri, Tappy yes.")
     }
 
     @Test func unansweredConfirmationExpires() async {

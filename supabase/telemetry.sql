@@ -1,4 +1,4 @@
--- Computah Mobile: anonymous telemetry table.
+-- Tappy (first called Computah Mobile): anonymous telemetry table.
 -- Run once in the Supabase SQL editor (or with `supabase db query -f supabase/telemetry.sql`).
 -- Spec: docs/specs/2026-11-29-task-pipeline-design.md, section 7.
 --
@@ -24,7 +24,7 @@ create table if not exists public.telemetry_runs (
 );
 
 comment on table public.telemetry_runs is
-  'Anonymous Computah Mobile runs: task class, path, attempts, outcome, timing and step shapes. No user content.';
+  'Anonymous Tappy runs: task class, path, attempts, outcome, timing and step shapes. No user content.';
 
 create index if not exists telemetry_runs_ran_at_idx on public.telemetry_runs (ran_at desc);
 create index if not exists telemetry_runs_failures_idx on public.telemetry_runs (ran_at desc)

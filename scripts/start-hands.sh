@@ -8,7 +8,7 @@ cd "$(dirname "$0")/.."
 [ -f .env ] && set -a && . ./.env && set +a
 DEVICE="${DEVICE:-$(xcrun xctrace list devices 2>/dev/null | sed -n '/== Devices ==/,/== Simulators ==/p' | grep -m1 iPhone | sed -E 's/.*\(([0-9A-Fa-f-]+)\)$/\1/')}"
 [ -n "$DEVICE" ] || { echo "No iPhone found. Connect it, unlock it, and turn on Developer Mode." >&2; exit 1; }
-[ -d ComputahMobile.xcodeproj ] || xcodegen
+[ -d Tappy.xcodeproj ] || xcodegen
 export TEST_RUNNER_TYPESAFE_API_KEY="${TYPESAFE_API_KEY:-}"
 export TEST_RUNNER_KEV_URL="${KEV_URL:-}"
 export TEST_RUNNER_COMPUTAH_MODEL="${COMPUTAH_MODEL:-}"
@@ -19,5 +19,5 @@ if [ -n "${COMPUTAH_SUPABASE_URL:-}" ] && [ -n "${COMPUTAH_SUPABASE_PUBLISHABLE_
   export TEST_RUNNER_COMPUTAH_SUPABASE_PUBLISHABLE_KEY="$COMPUTAH_SUPABASE_PUBLISHABLE_KEY"
 fi
 echo "Starting Hands on $DEVICE. Leave this running until you hear \"Hands is ready\", then you may unplug."
-xcodebuild test -project ComputahMobile.xcodeproj -scheme Hands -destination "id=$DEVICE" \
+xcodebuild test -project Tappy.xcodeproj -scheme Hands -destination "id=$DEVICE" \
   -allowProvisioningUpdates -only-testing:Hands/HandsRunner/testServe 2>&1 | grep --line-buffered -E "HANDS READY|error|Testing failed" || true

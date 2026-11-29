@@ -83,7 +83,7 @@ public final class VoiceInput {
         case microphoneDenied, unsupportedLocale, noAudioFormat
         public var errorDescription: String? {
             switch self {
-            case .microphoneDenied: "Computah needs microphone access. Turn it on in Settings."
+            case .microphoneDenied: "Tappy needs microphone access. Turn it on in Settings."
             case .unsupportedLocale: "On-device speech isn't available for this language yet."
             case .noAudioFormat: "The microphone format isn't supported."
             }

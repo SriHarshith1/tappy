@@ -1,6 +1,6 @@
 import Foundation
 
-/// An app Computah may open. iOS cannot list installed apps, so the catalog is curated and user-extendable.
+/// An app Tappy may open. iOS cannot list installed apps, so the catalog is curated and user-extendable.
 public struct AppEntry: Sendable, Equatable, Codable {
     public let bundleID: String
     public let name: String

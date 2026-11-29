@@ -2,7 +2,7 @@ import XCTest
 import ComputahMobileCore
 import ComputahMobileKit
 
-/// Hands: a UI-test "test" that never ends. It serves the Hands API on 127.0.0.1:8100 and runs Computah's loop.
+/// Hands: a UI-test "test" that never ends. It serves the Hands API on 127.0.0.1:8100 and runs Tappy's loop.
 /// Start it from a Mac with `scripts/start-hands.sh`; it keeps running on the phone until the phone restarts.
 final class HandsRunner: XCTestCase {
     @MainActor

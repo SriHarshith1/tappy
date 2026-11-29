@@ -2,11 +2,11 @@ import AppIntents
 import ComputahMobileCore
 import ComputahMobileKit
 
-/// "Hey Siri, ask Computah" → Siri asks "What should I do?" → the words go to Hands.
+/// "Hey Siri, ask Tappy" → Siri asks "What should I do?" → the words go to Hands.
 /// Runs without opening the app, so the current app stays in front for Hands to drive.
-struct AskComputahIntent: AppIntent {
-    static let title: LocalizedStringResource = "Ask Computah"
-    static let description = IntentDescription("Tell Computah to do something on your iPhone.")
+struct AskTappyIntent: AppIntent {
+    static let title: LocalizedStringResource = "Ask Tappy"
+    static let description = IntentDescription("Tell Tappy to do something on your iPhone.")
     static let openAppWhenRun = false
 
     @Parameter(title: "Request", requestValueDialog: "What should I do?")
@@ -22,8 +22,8 @@ struct AskComputahIntent: AppIntent {
     }
 }
 
-struct ConfirmComputahIntent: AppIntent {
-    static let title: LocalizedStringResource = "Approve Computah's action"
+struct ConfirmTappyIntent: AppIntent {
+    static let title: LocalizedStringResource = "Approve Tappy's action"
     static let openAppWhenRun = false
 
     func perform() async throws -> some IntentResult & ProvidesDialog {
@@ -37,8 +37,8 @@ struct ConfirmComputahIntent: AppIntent {
     }
 }
 
-struct StopComputahIntent: AppIntent {
-    static let title: LocalizedStringResource = "Stop Computah"
+struct StopTappyIntent: AppIntent {
+    static let title: LocalizedStringResource = "Stop Tappy"
     static let openAppWhenRun = false
 
     func perform() async throws -> some IntentResult & ProvidesDialog {
@@ -48,13 +48,13 @@ struct StopComputahIntent: AppIntent {
     }
 }
 
-struct ComputahShortcuts: AppShortcutsProvider {
+struct TappyShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
-        AppShortcut(intent: AskComputahIntent(), phrases: ["Ask \(.applicationName)", "\(.applicationName) do something"],
-                    shortTitle: "Ask Computah", systemImageName: "hand.tap")
-        AppShortcut(intent: ConfirmComputahIntent(), phrases: ["\(.applicationName) yes", "\(.applicationName) go ahead"],
+        AppShortcut(intent: AskTappyIntent(), phrases: ["Ask \(.applicationName)", "\(.applicationName) do something"],
+                    shortTitle: "Ask Tappy", systemImageName: "hand.tap")
+        AppShortcut(intent: ConfirmTappyIntent(), phrases: ["\(.applicationName) yes", "\(.applicationName) go ahead"],
                     shortTitle: "Approve", systemImageName: "checkmark.circle")
-        AppShortcut(intent: StopComputahIntent(), phrases: ["\(.applicationName) stop", "Stop \(.applicationName)"],
+        AppShortcut(intent: StopTappyIntent(), phrases: ["\(.applicationName) stop", "Stop \(.applicationName)"],
                     shortTitle: "Stop", systemImageName: "stop.circle")
     }
 }

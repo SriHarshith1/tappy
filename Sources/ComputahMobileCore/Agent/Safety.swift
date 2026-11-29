@@ -1,6 +1,6 @@
 import Foundation
 
-/// Asks the user to approve an action. Hands speaks the question; "Hey Siri, Computah yes" answers it.
+/// Asks the user to approve an action. Hands speaks the question; "Hey Siri, Tappy yes" answers it.
 public protocol ConfirmationGate: Sendable {
     func confirm(_ summary: String) async -> Bool
 }
