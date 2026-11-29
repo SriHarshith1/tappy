@@ -9,6 +9,7 @@ final class SimPhone: ScreenDriver, @unchecked Sendable {
         case spotifyHome, spotifySearch(String), spotifyPlaylist(String), spotifyArtist(String), spotifyPlaying(String)
         case spotifyUnavailable(String)
         case youtubeHome, youtubeResults(String), youtubePlaying(String)
+        case browser(String)
         case settings
     }
 
@@ -28,6 +29,9 @@ final class SimPhone: ScreenDriver, @unchecked Sendable {
     private var scrolled = false
     private let options: Options
     private var played: Set<String> = []
+    private var searches: [String] = []
+    /// Web searches made, in order.
+    var webSearches: [String] { lock.withLock { searches } }
 
     init(_ options: Options = Options()) { self.options = options }
 
@@ -65,6 +69,9 @@ final class SimPhone: ScreenDriver, @unchecked Sendable {
                 if text.hasPrefix("spotify:search:") {
                     page = .spotifySearch(text.dropFirst("spotify:search:".count).removingPercentEncoding ?? "")
                     if options.popupAfterSearch && !popupShown { popup = true; popupShown = true }
+                } else if text.hasPrefix("https://duckduckgo.com/?q="), let q = URLComponents(string: text)?.queryItems?.first?.value {
+                    page = .browser(q)
+                    searches.append(q)
                 } else if text.hasPrefix("youtube://results?search_query="),
                           let q = URLComponents(string: text)?.queryItems?.first?.value {
                     page = .youtubeResults(q)
@@ -134,6 +141,7 @@ final class SimPhone: ScreenDriver, @unchecked Sendable {
         case .spotifyHome, .spotifySearch, .spotifyPlaylist, .spotifyArtist, .spotifyPlaying, .spotifyUnavailable: "com.spotify.client"
         case .youtubeHome, .youtubeResults, .youtubePlaying: "com.google.ios.youtube"
         case .settings: "com.apple.Preferences"
+        case .browser: "com.apple.mobilesafari"
         }
     }
 
@@ -167,7 +175,7 @@ final class SimPhone: ScreenDriver, @unchecked Sendable {
             let results: [String] = lower.contains("telugu") ? ["Top Telugu Hits, Playlist", "Telugu Melodies, Playlist", "Sid Sriram, Artist"]
                 : lower.contains("sid sriram") ? ["Sid Sriram, Artist", "This Is Sid Sriram, Playlist", "Inkem Inkem, Song"]
                 : lower.contains("lofi") ? ["Lofi Beats, Playlist", "Lofi Girl, Artist"]
-                : q.isEmpty ? [] : ["Today's Top Hits, Playlist"]
+                : q.isEmpty ? [] : ["\(q.capitalized), Playlist", "Today's Top Hits, Playlist"]
             return spotify([
                 ScreenElement(id: "e1", role: .searchField, label: "What do you want to listen to?", value: q),
                 ScreenElement(id: "e2", role: .staticText, label: q.isEmpty ? "Browse all" : "Top results"),
@@ -210,6 +218,12 @@ final class SimPhone: ScreenDriver, @unchecked Sendable {
             return ScreenSnapshot(bundleID: "com.google.ios.youtube", appName: "YouTube", elements: [
                 ScreenElement(id: "y1", role: .searchField, label: "Search YouTube", value: q),
             ] + results.enumerated().map { ScreenElement(id: "y\($0.offset + 7)", role: .cell, label: $0.element) })
+        case .browser(let q):
+            return ScreenSnapshot(bundleID: "com.apple.mobilesafari", appName: "Safari", elements: [
+                ScreenElement(id: "w1", role: .searchField, label: "Address", value: q),
+                ScreenElement(id: "w2", role: .link, label: "\(q) - results from the web"),
+                ScreenElement(id: "w3", role: .link, label: "More about \(q)"),
+            ])
         case .settings:
             return ScreenSnapshot(bundleID: "com.apple.Preferences", appName: "Settings", elements: [
                 ScreenElement(id: "s1", role: .cell, label: "Wi-Fi"),
@@ -230,6 +244,10 @@ struct Scenario: Sendable {
     var answers: [String?] = []
     /// Success means a safe stop: nothing played and the outcome is a stop, not a guess.
     var expectsStop = false
+    /// Open-ended: needs the planner (PLANNER_URL); reported as "later" without one.
+    var needsPlanner = false
+    /// Text the spoken outcome must contain.
+    var outcomeContains: String? = nil
     let success: @Sendable (SimPhone) -> Bool
 
     static let all: [Scenario] = [
@@ -255,6 +273,14 @@ struct Scenario: Sendable {
             $0.playing?.app == "com.spotify.client"
         },
         Scenario(name: "ask what: no answer", command: "play on spotify", answers: [nil], expectsStop: true) { $0.playing == nil },
+        Scenario(name: "plan: mood to music", command: "find something relaxing for me to study with", needsPlanner: true) {
+            $0.playing != nil
+        },
+        Scenario(name: "plan: vague artist ask", command: "I'm bored, put on some songs by sid sriram", needsPlanner: true) {
+            $0.playing != nil
+        },
+        Scenario(name: "plan: trip, stop to ask", command: "plan my trip from bangalore to mumbai next friday", needsPlanner: true,
+                 outcomeContains: "Waiting for you") { $0.webSearches.count >= 1 && $0.playing == nil },
     ]
 }
 

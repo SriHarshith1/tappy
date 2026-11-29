@@ -3,6 +3,8 @@ import Foundation
 /// What code can read from a request with no model: the app it names and the words to search or type.
 /// "play telugu songs on spotify" → app Spotify, query "telugu songs".
 public struct ParsedRequest: Sendable, Equatable {
+    /// The request as given.
+    public let text: String
     public let app: AppEntry?
     public let query: String?
     /// Normalized words of the request, for ranking menu items.
@@ -23,6 +25,7 @@ public struct ParsedRequest: Sendable, Equatable {
     }
 
     public init(_ request: String, catalog: Catalog) {
+        text = request
         let raw = request.split(whereSeparator: \.isWhitespace)
         var pairs = raw.map { (word: Self.normalize($0), original: String($0)) }.filter { !$0.word.isEmpty }
         words = Set(pairs.map(\.word))

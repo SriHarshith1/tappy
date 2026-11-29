@@ -222,6 +222,28 @@ other apps are not tested yet.
 - Benchmark: "dead end, first time" (the preferred result opens an unavailable page) recovers in 6 steps; "dead end,
   learned" (same task, no recipe, same lessons) takes 3. Kev 0.8B: **15/15**, stable over two runs.
 
+## Revision: a local 4B planner for open-ended requests (2026-11-29)
+
+Tappy was "a classifier on deterministic code". To make it agentic while staying open source and small:
+
+- **Planner** (`Pipeline/Planner.swift`): a generative open model, **Qwen3.5-4B** 4-bit MLX (Apache 2.0, 3.0 GB),
+  served locally by `mlx_lm.server` (OpenAI-compatible) from Kev's Python environment on port 8011.
+- **Plans are Tappy commands** ("play instrumental focus music on Spotify", "search the web for trains from …"),
+  never taps. Each step runs through the normal executor: playbooks, menu + Kev 0.8B, recovery, lessons.
+- **Router**: playbook-owned or clarifiable requests skip the planner (fast path unchanged). Open-ended requests
+  (plan/find/something/bored/…, or 7+ words) go to the planner.
+- **Replanning**: a failed step sends the planner what was done and why it failed; it writes the remaining steps
+  (max 2 replans). "ask the user to confirm …" ends the run before anything risky. Planner down → direct run.
+- **Prompt**: rules (music → one "play … on Spotify" step; info → "search the web for …"; never pay/book/send) plus
+  four examples. Plans take 0.6–1.6 s on an M5.
+- **Web-search playbook**: "search the web for X" opens the search and is done when a browser shows it; web searches
+  are always classified safe (read-only).
+- **Splitter**: splits only between two actions ("I'm bored, put on …" stays whole for the planner).
+- Benchmark with planner: **18/18** (adds "mood to music", "vague artist ask", "trip, stop to ask"). Without the
+  planner those three end in a false "Done" after a pointless web search.
+- Next: log planner traces (goal → plan → results) as training data for a Tappy adapter, so the phone-sized model
+  learns to plan common tasks itself.
+
 ## Events
 
 New `AgentEvent` cases: `classified(String)`, `replaying(String)`, `fellBack(String)`, `retrying(Int)`. The app's event list shows them.

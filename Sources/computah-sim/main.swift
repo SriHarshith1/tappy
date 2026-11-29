@@ -26,6 +26,23 @@ let env = ProcessInfo.processInfo.environment
 let arguments = Array(CommandLine.arguments.dropFirst())
 let bench = arguments.first == "--bench"
 
+/// The planner (a local generative model), when PLANNER_URL is set: PLANNER_URL=http://127.0.0.1:8011
+let planner: ChatPlanner? = env["PLANNER_URL"].flatMap(URL.init(string:)).map {
+    ChatPlanner(baseURL: $0, model: env["PLANNER_MODEL"] ?? "mlx-community/Qwen3.5-4B-4bit")
+}
+
+if arguments.first == "--plan" {
+    // Just the plan: computah-sim --plan "find something relaxing to study with"
+    guard let planner else { print("Set PLANNER_URL."); exit(2) }
+    let goal = arguments.dropFirst().joined(separator: " ")
+    let started = Date()
+    do {
+        let plan = try await planner.plan(goal: goal, context: PlanContext(apps: Catalog.standard.apps.map(\.name), screen: "Home Screen"))
+        print(String(format: "%.1fs", Date().timeIntervalSince(started)), plan.steps.map { "“\($0)”" }.joined(separator: " → "))
+    } catch { print("planner error: \(error)") }
+    exit(0)
+}
+
 let client: SystemOneClient
 if let kev = env["KEV_URL"].flatMap(URL.init(string:)) {
     client = .kev(baseURL: kev, apiKey: env["KEV_API_KEY"] ?? "local")
@@ -71,12 +88,14 @@ func run(_ scenario: Scenario, store: MemoryRecipeStore?, lessons: MemoryLessonS
     let acted = Counter()
     let started = Date()
     let asker: any Asker = scenario.answers.isEmpty && !bench ? TerminalAsker() : SimAsker(scenario.answers)
-    let outcome = await TaskPipeline(loop: loop, store: store, telemetry: telemetry, installID: "sim", asker: asker).run(scenario.command) { event in
+    let outcome = await TaskPipeline(loop: loop, store: store, telemetry: telemetry, installID: "sim", asker: asker, planner: planner)
+        .run(scenario.command) { event in
         if case .acted = event { acted.add() }
         if verbose, let line = describe(event) { print("  " + line) }
     }
     let stopped = if case .uncertain = outcome { true } else { false }
-    let ok = scenario.expectsStop ? stopped && scenario.success(phone) : scenario.success(phone)
+    let said = scenario.outcomeContains.map { outcome.spoken.contains($0) } ?? true
+    let ok = (scenario.expectsStop ? stopped && scenario.success(phone) : scenario.success(phone)) && said
     return Result(outcome: outcome, ok: ok, steps: acted.value, modelCalls: model.calls,
                   seconds: Date().timeIntervalSince(started), path: telemetry.pending().last?.path ?? "?")
 }
@@ -95,14 +114,15 @@ func report(_ name: String, _ r: Result, ok: Bool) {
 }
 
 if bench {
-    print("model: \(client.name)")
+    print("model: \(client.name)" + (planner.map { ", planner: \($0.name)" } ?? ", no planner"))
     print(String(repeating: "-", count: 96))
     print("scenario".padding(toLength: 22, withPad: " ", startingAt: 0), "result ", "steps", "model", " time ", "path      ", "outcome")
     var passed = 0, counted = 0
     for scenario in Scenario.all {
         let r = await run(scenario, store: MemoryRecipeStore(), verbose: false)
-        if !scenario.future { counted += 1; if r.ok { passed += 1 } }
-        let mark = r.ok ? "PASS " : (scenario.future ? "later" : "FAIL ")
+        let later = scenario.future || (scenario.needsPlanner && planner == nil)
+        if !later { counted += 1; if r.ok { passed += 1 } }
+        let mark = r.ok ? "PASS " : (later ? "later" : "FAIL ")
         print(scenario.name.padding(toLength: 22, withPad: " ", startingAt: 0), mark, " ", String(r.steps).padding(toLength: 4, withPad: " ", startingAt: 0),
               String(r.modelCalls).padding(toLength: 5, withPad: " ", startingAt: 0), String(format: "%4.1fs", r.seconds), " ",
               r.path.padding(toLength: 10, withPad: " ", startingAt: 0), String(r.outcome.spoken.prefix(60)))

@@ -26,10 +26,10 @@ extension Array where Element == any Playbook {
 }
 
 public enum Playbooks {
-    public static let standard: [any Playbook] = [OpenAppPlaybook(), PlayMediaPlaybook()]
+    public static let standard: [any Playbook] = [OpenAppPlaybook(), PlayMediaPlaybook(), WebSearchPlaybook()]
 
     /// Mac browsers: a web app ("youtube.web") is in front when one of these is.
-    public static let browsers: Set<String> = ["com.apple.Safari", "com.google.Chrome", "net.imput.helium", "company.thebrowser.Browser",
+    public static let browsers: Set<String> = ["com.apple.Safari", "com.apple.mobilesafari", "com.google.Chrome", "net.imput.helium", "company.thebrowser.Browser",
                                                "org.mozilla.firefox", "com.brave.Browser", "com.microsoft.edgemac", "com.operasoftware.Opera"]
 
     /// Whether the app is in front; for a web app, whether a browser is.
@@ -126,5 +126,33 @@ public struct PlayMediaPlaybook: Playbook {
             // "Pause", or the YouTube player's "Pause (k)".
             return (element.role == .button && label.hasPrefix("pause")) || label.hasPrefix("now playing")
         }
+    }
+}
+
+/// "search the web for trains to mumbai": open the web search; done when a browser shows it. No model needed.
+public struct WebSearchPlaybook: Playbook {
+    public init() {}
+    static let leads: [[String]] = [["search", "the", "web", "for"], ["search", "online", "for"], ["google"], ["look", "up"]]
+
+    /// The words to search for, when the request starts with a web-search lead.
+    static func query(_ request: String) -> String? {
+        let words = request.split(whereSeparator: \.isWhitespace).map(String.init)
+        let lower = words.map { $0.lowercased() }
+        for lead in leads where lower.count > lead.count && Array(lower.prefix(lead.count)) == lead {
+            return words.dropFirst(lead.count).joined(separator: " ")
+        }
+        return nil
+    }
+
+    public func owns(_ request: ParsedRequest, screen: ScreenSnapshot, catalog: Catalog) -> Bool {
+        Self.query(request.text) != nil && catalog.links.contains { $0.id == "web_search" }
+    }
+
+    public func next(_ request: ParsedRequest, screen: ScreenSnapshot, progress: [String], catalog: Catalog) -> PlaybookStep? {
+        guard let query = Self.query(request.text), let link = catalog.links.first(where: { $0.id == "web_search" }),
+              let url = link.url(value: query) else { return nil }
+        let search = ActionMenu.linkItem(link, url, query, catalog, score: 100)
+        if progress.contains(search.summary) { return Playbooks.browsers.contains(screen.bundleID) ? .done : nil }
+        return .act(search)
     }
 }

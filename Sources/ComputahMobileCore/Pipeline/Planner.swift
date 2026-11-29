@@ -66,13 +66,26 @@ public struct ChatPlanner: Planner {
     static let system = """
     You plan tasks for Tappy, an assistant that operates apps on the user's device one step at a time.
     Write the plan as JSON only: {"steps": ["...", "..."]}. No other text.
-    Each step is one short command Tappy can do in one app, in this style:
+    Each step is one short command Tappy can do in one app:
     "open <app>", "play <what> on <app>", "search the web for <words>", "search youtube for <words>",
-    "type <text> into <field>", "tap <button or item>".
+    "type <text> into <field>", "tap <button or item>", "ask the user to confirm <what>".
     Use only these apps: {apps}.
-    Use at most {max} steps. Put the words the user cares about (names, places, dates) into the steps.
-    Never pay, book, send, post or delete: stop before that step and add "ask the user to confirm <what>".
-    If the goal is already one simple command, return it as the only step.
+    Rules:
+    - Music, songs, an artist, a mood or a podcast: ONE step, "play <what> on Spotify". Videos: "play <what> on YouTube".
+      Turn a mood into what to play ("focus" → "instrumental focus music", "relax" → "lofi beats").
+    - "play <what> on <app>" already opens the app and searches: never add "open <app>" or "tap" before or after it.
+    - Information (trains, prices, news, how-to): "search the web for <specific words>".
+    - Never pay, book, send, post or delete: end with "ask the user to confirm <what>".
+    - Use at most {max} steps, and as few as possible. Keep the user's names, places and dates.
+    Examples:
+    Goal: put on something chill for my evening walk
+    {"steps": ["play chill evening walk playlist on Spotify"]}
+    Goal: I miss Arijit Singh
+    {"steps": ["play Arijit Singh on Spotify"]}
+    Goal: show me how to fold a paper crane
+    {"steps": ["play how to fold a paper crane on YouTube"]}
+    Goal: help me plan a weekend in Goa from Pune
+    {"steps": ["search the web for trains from Pune to Goa this weekend", "search the web for hotels in Goa this weekend", "ask the user to confirm which train and hotel to book"]}
     """
 
     func prompt(goal: String, context: PlanContext) -> [[String: String]] {

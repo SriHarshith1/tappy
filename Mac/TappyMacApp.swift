@@ -105,6 +105,8 @@ final class AppModel {
     var draft = ""
     var whisper = "not loaded"
     var kevUp = false
+    var plannerUp = false
+    var plannerURL = UserDefaults.standard.string(forKey: "plannerURL") ?? "http://127.0.0.1:8011"
     var trusted = MacScreenDriver.trusted
     var kevURL = UserDefaults.standard.string(forKey: "kevURL") ?? "http://127.0.0.1:8009"
 
@@ -112,6 +114,7 @@ final class AppModel {
     private let transcriber = Transcriber()
     private let voice = AVSpeechSynthesizer()
     private var kev: Process?
+    private var plannerProcess: Process?
     private let driver = MacScreenDriver()
     private var service: AgentService!
     private var hotkey: Any?
@@ -127,12 +130,15 @@ final class AppModel {
         let telemetry = TelemetryQueue(url: support.appending(path: "telemetry.jsonl"))
         let installID = InstallID.load(at: support.appending(path: "install-id"))
         let driver = self.driver
+        let plannerURL = URL(string: self.plannerURL)
         service = AgentService(settings: ModelSettings(primary: .kev, kevURL: URL(string: kevURL)),
                                speak: { [weak self] text in Task { @MainActor in self?.say(text) } }) { settings, gate in
             let client = SystemOneClient.kev(baseURL: settings.kevURL ?? URL(string: "http://127.0.0.1:8009")!)
             let loop = AgentLoop(model: client, screen: driver, catalog: .mac, gate: gate, maxActionOptions: 64, lessons: lessons)
+            // The planner (Qwen3.5-4B, local) handles open-ended requests; if it is not running, requests run directly.
+            let planner = plannerURL.map { ChatPlanner(baseURL: $0, model: "mlx-community/Qwen3.5-4B-4bit") }
             return TaskPipeline(loop: loop, store: recipes, telemetry: telemetry, installID: installID,
-                                asker: (gate as? any Asker) ?? NoAsker())
+                                asker: (gate as? any Asker) ?? NoAsker(), planner: planner)
         }
         hotkey = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
             // ⌥Space toggles listening from any app (needs Accessibility permission).
@@ -206,6 +212,34 @@ final class AppModel {
         Task { await service.configure(ModelSettings(primary: .kev, kevURL: URL(string: kevURL))) }
     }
 
+    /// Starts the planner (Qwen3.5-4B, 4-bit, Apache 2.0) with mlx_lm from Kev's environment, offline, on this Mac only.
+    func startPlanner() {
+        let dir = FileManager.default.homeDirectoryForCurrentUser.appending(path: ".cache/computah/kev")
+        let python = dir.appending(path: ".venv/bin/python")
+        guard FileManager.default.isExecutableFile(atPath: python.path) else {
+            heard = "The planner needs Kev's environment. Run scripts/serve-kev.sh once from the Tappy repo."
+            return
+        }
+        plannerProcess = launch(python, ["-m", "mlx_lm.server", "--model", "mlx-community/Qwen3.5-4B-4bit",
+                                         "--host", "127.0.0.1", "--port", "8011"], in: dir, log: "planner.log")
+        if plannerProcess != nil { heard = "Starting the planner (Qwen3.5-4B)…" }
+    }
+
+    private func launch(_ executable: URL, _ arguments: [String], in dir: URL, log name: String) -> Process? {
+        let process = Process()
+        process.executableURL = executable
+        process.arguments = arguments
+        process.currentDirectoryURL = dir
+        var env = ProcessInfo.processInfo.environment
+        env["HF_HUB_OFFLINE"] = "1"
+        process.environment = env
+        let log = Self.support.appending(path: name)
+        try? FileManager.default.createDirectory(at: Self.support, withIntermediateDirectories: true)
+        FileManager.default.createFile(atPath: log.path, contents: nil)
+        if let handle = try? FileHandle(forWritingTo: log) { process.standardOutput = handle; process.standardError = handle }
+        do { try process.run(); return process } catch { heard = "Could not start: \(error.localizedDescription)"; return nil }
+    }
+
     /// Starts Kev 0.8B from the clone scripts/serve-kev.sh made (~/.cache/computah/kev), offline, on this Mac only.
     func startKev() {
         let dir = FileManager.default.homeDirectoryForCurrentUser.appending(path: ".cache/computah/kev")
@@ -214,22 +248,14 @@ final class AppModel {
             heard = "Kev is not set up. Run scripts/serve-kev.sh once from the Tappy repo."
             return
         }
-        let process = Process()
-        process.executableURL = python
-        process.arguments = ["-m", "kev.serve", "--run", "jaredpalmer/kev-0.8b", "--host", "127.0.0.1", "--port", "8009"]
-        process.currentDirectoryURL = dir
-        var env = ProcessInfo.processInfo.environment
-        env["HF_HUB_OFFLINE"] = "1"
-        process.environment = env
-        let log = Self.support.appending(path: "kev.log")
-        try? FileManager.default.createDirectory(at: Self.support, withIntermediateDirectories: true)
-        FileManager.default.createFile(atPath: log.path, contents: nil)
-        if let handle = try? FileHandle(forWritingTo: log) { process.standardOutput = handle; process.standardError = handle }
-        do { try process.run(); kev = process; heard = "Starting Kev 0.8B…" } catch { heard = "Kev failed: \(error.localizedDescription)" }
+        kev = launch(python, ["-m", "kev.serve", "--run", "jaredpalmer/kev-0.8b", "--host", "127.0.0.1", "--port", "8009"],
+                     in: dir, log: "kev.log")
+        if kev != nil { heard = "Starting Kev 0.8B…" }
     }
 
     func quit() {
         kev?.terminate()
+        plannerProcess?.terminate()
         NSApp.terminate(nil)
     }
 
@@ -238,7 +264,10 @@ final class AppModel {
         while true {
             status = await service.current()
             trusted = MacScreenDriver.trusted
-            if tick % 10 == 0 { kevUp = await Self.kevHealthy(kevURL) }
+            if tick % 10 == 0 {
+                kevUp = await Self.kevHealthy(kevURL)
+                plannerUp = await Self.kevHealthy(plannerURL)   // mlx_lm.server also answers GET /v1/models
+            }
             tick += 1
             try? await Task.sleep(for: .milliseconds(300))
         }
@@ -263,7 +292,7 @@ struct PanelView: View {
                 Spacer()
                 Button(model.status.running ? "Stop" : "") { model.stop() }.opacity(model.status.running ? 1 : 0)
             }
-            if !model.trusted || !model.kevUp || model.whisper != "ready" { setup }
+            if !model.trusted || !model.kevUp || !model.plannerUp || model.whisper != "ready" { setup }
 
             Button { model.toggleListening() } label: {
                 Label(model.listening ? "Stop and run" : model.transcribing ? "Listening done…" : "Talk  (⌥Space)",
@@ -305,7 +334,7 @@ struct PanelView: View {
             }
             Divider()
             HStack {
-                Text("Whisper (MIT) · Kev 0.8B (Apache 2.0)").font(.caption2).foregroundStyle(.secondary)
+                Text("Whisper (MIT) · Kev 0.8B · Qwen3.5-4B (Apache 2.0)").font(.caption2).foregroundStyle(.secondary)
                 Spacer()
                 Button("Quit") { model.quit() }.font(.caption)
             }
@@ -334,6 +363,12 @@ struct PanelView: View {
                 Text("Decision model: Kev 0.8B at \(model.kevURL)").font(.caption).lineLimit(2)
                 Spacer()
                 if !model.kevUp { Button("Start Kev") { model.startKev() }.font(.caption) }
+            }
+            HStack {
+                check(model.plannerUp)
+                Text("Planner: Qwen3.5-4B (optional, for open-ended asks)").font(.caption).lineLimit(2)
+                Spacer()
+                if !model.plannerUp { Button("Start planner") { model.startPlanner() }.font(.caption) }
             }
         }
         .padding(10)

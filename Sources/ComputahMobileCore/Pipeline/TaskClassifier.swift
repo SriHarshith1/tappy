@@ -35,6 +35,8 @@ public struct TaskClassifier: Sendable {
 
     /// Word rules alone.
     public static func rules(_ command: String) -> TaskClass {
+        // A web search only reads: "search the web for train tickets" books nothing.
+        if WebSearchPlaybook.query(command) != nil { return .safe }
         let text = command.lowercased()
         func has(_ words: [String]) -> Bool {
             words.contains { text.range(of: "\\b\(NSRegularExpression.escapedPattern(for: $0))\\b", options: .regularExpression) != nil }
@@ -46,6 +48,7 @@ public struct TaskClassifier: Sendable {
 
     public func classify(_ command: String) async -> TaskClass {
         let floor = Self.rules(command)
+        if WebSearchPlaybook.query(command) != nil { return .safe }   // read-only: no model needed
         guard floor != .needsReview, let model else { return floor }
         let question = ChoiceQuestion(key: "class", instructions: "Choose how the phone agent should treat this spoken request.", options: [
             ChoiceOption("one_off", "Research, writing, or a one-time job whose steps will not repeat."),

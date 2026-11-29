@@ -23,12 +23,18 @@ public enum Subgoals {
         let words = command.split(whereSeparator: \.isWhitespace).map(String.init)
         var parts: [[String]] = [[]]
 
-        /// Index of the verb that starts a new part, when a split at `start` is allowed.
+        /// Whether a part starts with an action ("open …", "please play …"), not a feeling ("I'm bored").
+        func isAction(_ part: [String]) -> Bool {
+            guard let first = part.first(where: { !fillers.contains(norm($0)) && norm($0) != "please" }) else { return false }
+            return verbs.contains(norm(first))
+        }
+
+        /// Index of the verb that starts a new part, when a split at `start` is allowed: both parts must be actions.
         func nextPart(from start: Int) -> Int? {
             var k = start
             while k < words.count, fillers.contains(norm(words[k])) { k += 1 }
             guard k < words.count, verbs.contains(norm(words[k])), parts[parts.count - 1].count >= 2,
-                  words.count - k >= 2 else { return nil }
+                  isAction(parts[parts.count - 1]), words.count - k >= 2 else { return nil }
             return k
         }
 
