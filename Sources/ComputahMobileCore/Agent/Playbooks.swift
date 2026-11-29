@@ -80,12 +80,15 @@ public struct PlayMediaPlaybook: Playbook {
               let link = catalog.links.first(where: { $0.id == linkID }), let url = link.url(value: query) else { return nil }
 
         let inApp = Playbooks.isInApp(screen, appID)
-        if inApp && Self.isPlaying(screen) { return .done }
         let search = ActionMenu.linkItem(link, url, query, catalog, score: 100)
         // Searched, and the app was not reopened since (recovery may restart the app at its start screen).
         let appName = catalog.apps.first { $0.bundleID == appID }?.name ?? appID
         let searched = progress.lastIndex(where: { $0 == search.summary })
             .map { i in !progress[(i + 1)...].contains("open \(appName)") } ?? false
+        // Done only after Tappy's own search for this task: a Pause button from something already playing (a browser's
+        // media control, another tab) proves nothing. On the web the page must also be a video page.
+        let onVideoPage = !appID.hasSuffix(".web") || screen.elements.contains { $0.value.contains("/watch") || $0.label.contains("/watch") }
+        if inApp && searched && onVideoPage && Self.isPlaying(screen) { return .done }
         guard inApp, searched else { return searched ? nil : .act(search) }
 
         let offered = screen.elements.filter(SafetyPolicy.isOffered)

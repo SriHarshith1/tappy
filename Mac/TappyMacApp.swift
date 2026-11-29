@@ -42,6 +42,28 @@ enum Entry {
             }
             print("nodes: \(seen)", counts.sorted { $0.value > $1.value }.prefix(14).map { "\($0.key):\($0.value)" }.joined(separator: " "))
             exit(0)
+        } else if let i = args.firstIndex(of: "--run"), i + 1 < args.count {
+            // Headless test: Tappy --run "play lofi beats on youtube". Same pipeline as the app; every confirmation is declined.
+            let command = args[(i + 1)...].joined(separator: " ")
+            Task {
+                guard MacScreenDriver.trusted else { print("no Accessibility permission for this process"); exit(2) }
+                let support = AppModel.support
+                let loop = AgentLoop(model: SystemOneClient.kev(baseURL: URL(string: "http://127.0.0.1:8009")!), screen: MacScreenDriver(),
+                                     catalog: .mac, gate: DeclineAndSay(), maxActionOptions: 64,
+                                     lessons: FileLessonStore(url: support.appending(path: "lessons.json")),
+                                     traces: TraceLog(url: support.appending(path: "traces.jsonl")))
+                let pipeline = TaskPipeline(loop: loop, store: FileRecipeStore(url: support.appending(path: "recipes.json")),
+                                            planner: ChatPlanner(baseURL: URL(string: "http://127.0.0.1:8011")!,
+                                                                 model: "mlx-community/Qwen3.5-4B-4bit"))
+                let started = Date()
+                let outcome = await pipeline.run(command) { event in
+                    if case .finished = event { return }
+                    print("  " + PanelView.describeEvent(event))
+                }
+                print(String(format: "→ %@  (%.1f s)", outcome.spoken, Date().timeIntervalSince(started)))
+                exit(0)
+            }
+            dispatchMain()
         } else if args.contains("--dump") {
             // Test Accessibility: TappyMac --dump prints what Tappy sees in the front app.
             Task {
@@ -50,13 +72,21 @@ enum Entry {
                 if let i = args.firstIndex(of: "--dump"), i + 1 < args.count { driver.pinned = args[i + 1] }
                 guard let snapshot = try? await driver.snapshot() else { print("could not read the screen"); exit(1) }
                 print("\(snapshot.appName) (\(snapshot.bundleID)): \(snapshot.elements.count) elements")
-                for e in snapshot.elements.prefix(40) { print("  \(e.id) \(e.role.rawValue) “\(e.label)”\(e.value.isEmpty ? "" : " = \(e.value)")") }
+                for e in snapshot.elements.prefix(ProcessInfo.processInfo.environment["DUMP_ALL"] == nil ? 40 : 10_000) { print("  \(e.id) \(e.role.rawValue) “\(e.label)”\(e.value.isEmpty ? "" : " = \(e.value)")") }
                 exit(0)
             }
             dispatchMain()
         } else {
             TappyMacApp.main()
         }
+    }
+}
+
+/// Headless runs never approve anything risky: they say what they would ask, and decline.
+struct DeclineAndSay: ConfirmationGate {
+    func confirm(_ summary: String) async -> Bool {
+        print("  (would ask you: \(summary) — declined in a test run)")
+        return false
     }
 }
 
@@ -381,7 +411,9 @@ struct PanelView: View {
         Image(systemName: ok ? "checkmark.circle.fill" : "circle").foregroundStyle(ok ? Color.green : Color.secondary)
     }
 
-    func describe(_ event: AgentEvent) -> String {
+    func describe(_ event: AgentEvent) -> String { Self.describeEvent(event) }
+
+    static func describeEvent(_ event: AgentEvent) -> String {
         switch event {
         case .observing(let app): "look  · \(app)"
         case .decided(let s): "pick  · \(s)"

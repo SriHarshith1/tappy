@@ -33,10 +33,17 @@ final class MacScreenDriver: ScreenDriver, @unchecked Sendable {
 
     /// For tests: read this app instead of the front one (it is not brought to the front).
     var pinned: String?
+    /// The app Tappy just opened. Since macOS 14 a background process cannot bring an app to the front, so the
+    /// opened app may stay behind another one: Tappy follows it anyway, for two minutes after the last open.
+    private var opened: (bundleID: String, at: Date)?
 
-    /// The app Tappy works on: the front app, or the last app in front before Tappy.
+    /// The app Tappy works on: the app it just opened, else the front app, else the last app in front before Tappy.
     func target() -> NSRunningApplication? {
         if let pinned { return NSRunningApplication.runningApplications(withBundleIdentifier: pinned).first }
+        if let opened = lock.withLock({ self.opened }), Date().timeIntervalSince(opened.at) < 120,
+           let app = NSRunningApplication.runningApplications(withBundleIdentifier: opened.bundleID).first {
+            return app
+        }
         if let front = NSWorkspace.shared.frontmostApplication, front.bundleIdentifier != ownBundleID { return front }
         return lock.withLock { lastTarget }
     }
@@ -65,14 +72,18 @@ final class MacScreenDriver: ScreenDriver, @unchecked Sendable {
             roots.append(window)
         }
 
+        // Web pages nest deeply (a YouTube result sits 50+ levels down): browsers get a deeper, longer read.
+        let browser = Playbooks.browsers.contains(bundle)
+        let maxDepth = browser ? 120 : 40
+        let budget = browser ? 12_000 : maxElements * 8
         var found: [(AXUIElement, ScreenElement)] = []
         var queue = roots.map { ($0, 0) }
-        var visited = 0
-        while !queue.isEmpty, found.count < maxElements, visited < maxElements * 8 {
-            let (node, depth) = queue.removeFirst()
-            visited += 1
+        var head = 0
+        while head < queue.count, found.count < maxElements, head < budget {
+            let (node, depth) = queue[head]
+            head += 1
             if let element = Self.describe(node, id: "e\(found.count + 1)") { found.append((node, element)) }
-            if depth < 40 { queue += Self.elements(node, kAXChildrenAttribute).map { ($0, depth + 1) } }
+            if depth < maxDepth { queue += Self.elements(node, kAXChildrenAttribute).map { ($0, depth + 1) } }
         }
         lock.withLock { byID = Dictionary(uniqueKeysWithValues: found.map { ($0.1.id, $0.0) }) }
         return ScreenSnapshot(bundleID: bundle, appName: app.localizedName ?? bundle, elements: found.map(\.1))
@@ -141,7 +152,13 @@ final class MacScreenDriver: ScreenDriver, @unchecked Sendable {
         case .openApp(let bundleID):
             // Web apps (YouTube on the Mac) open their site in the default browser.
             if let site = Self.webApps[bundleID] {
-                guard NSWorkspace.shared.open(site) else { return ActionReceipt(dispatched: false, detail: "No browser opened \(site).") }
+                let config = NSWorkspace.OpenConfiguration()
+                config.activates = true
+                guard let browserURL = NSWorkspace.shared.urlForApplication(toOpen: site),
+                      let launched = try? await NSWorkspace.shared.open([site], withApplicationAt: browserURL, configuration: config) else {
+                    return ActionReceipt(dispatched: false, detail: "No browser opened \(site).")
+                }
+                follow(launched.bundleIdentifier ?? "", launched)
                 break
             }
             guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else {
@@ -149,18 +166,25 @@ final class MacScreenDriver: ScreenDriver, @unchecked Sendable {
             }
             let config = NSWorkspace.OpenConfiguration()
             config.activates = true
-            _ = try? await NSWorkspace.shared.openApplication(at: url, configuration: config)
+            let launched = try? await NSWorkspace.shared.openApplication(at: url, configuration: config)
+            follow(bundleID, launched)
         case .openURL(let url):
             // Open each link in its own app: another app may also claim "spotify:" (a live run opened it in Sonora).
             let config = NSWorkspace.OpenConfiguration()
             config.activates = true
             if let owner = Self.schemeApps[url.scheme?.lowercased() ?? ""],
                let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: owner) {
-                guard (try? await NSWorkspace.shared.open([url], withApplicationAt: appURL, configuration: config)) != nil else {
+                guard let launched = try? await NSWorkspace.shared.open([url], withApplicationAt: appURL, configuration: config) else {
                     return ActionReceipt(dispatched: false, detail: "\(owner) did not open the link.")
                 }
-            } else if !NSWorkspace.shared.open(url) {
-                return ActionReceipt(dispatched: false, detail: "No app opens \(url.scheme ?? "this link").")
+                follow(owner, launched)
+            } else {
+                // Web links: the default browser opens them; follow that browser.
+                guard let browserURL = NSWorkspace.shared.urlForApplication(toOpen: url),
+                      let launched = try? await NSWorkspace.shared.open([url], withApplicationAt: browserURL, configuration: config) else {
+                    return ActionReceipt(dispatched: false, detail: "No app opens \(url.scheme ?? "this link").")
+                }
+                follow(launched.bundleIdentifier ?? "", launched)
             }
         case .tap(let id):
             guard let node = node(id) else { return ActionReceipt(dispatched: false, detail: "That control is gone.") }
@@ -197,6 +221,13 @@ final class MacScreenDriver: ScreenDriver, @unchecked Sendable {
     }
 
     private func node(_ id: String) -> AXUIElement? { lock.withLock { byID[id] } }
+
+    /// Remember the app just opened and ask it to come forward (macOS may refuse; Tappy follows it either way).
+    private func follow(_ bundleID: String, _ app: NSRunningApplication?) {
+        guard !bundleID.isEmpty else { return }
+        lock.withLock { opened = (bundleID, Date()) }
+        app?.activate()
+    }
 
     /// The app that must open each link scheme.
     static let schemeApps = ["spotify": "com.spotify.client", "music": "com.apple.Music", "maps": "com.apple.Maps",

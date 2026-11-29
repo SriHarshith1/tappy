@@ -511,9 +511,17 @@ final class ScriptedAsker: Asker, @unchecked Sendable {
         }
         #expect(Set(items.map(\.id)) == ["e3_tap", "e4_tap"], "titles only, no menu links")
         let playing = ScreenSnapshot(bundleID: "net.imput.helium", appName: "Helium", elements: [
+            ScreenElement(id: "e1", role: .textField, label: "Address and search bar", value: "youtube.com/watch?v=abc"),
             ScreenElement(id: "e9", role: .button, label: "Pause (k)"),
         ])
         #expect(PlayMediaPlaybook().next(youtube, screen: playing, progress: searched, catalog: .mac) == .done)
+        // A live Mac run: the browser's own media "Pause" (another tab playing) before Tappy did anything is not done.
+        let otherTab = ScreenSnapshot(bundleID: "net.imput.helium", appName: "Helium", elements: [
+            ScreenElement(id: "e1", role: .textField, label: "Address and search bar", value: "github.com"),
+            ScreenElement(id: "e6", role: .button, label: "Pause"),
+        ])
+        #expect(PlayMediaPlaybook().next(youtube, screen: otherTab, progress: [], catalog: .mac) != .done)
+        #expect(PlayMediaPlaybook().next(youtube, screen: otherTab, progress: searched, catalog: .mac) != .done, "not a video page")
         #expect(PlayMediaPlaybook().owns(youtube, screen: .home, catalog: .mac), "owned: only a Pause button can end it")
     }
 }
