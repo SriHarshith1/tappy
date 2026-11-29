@@ -5,7 +5,12 @@ Control your iPhone with your voice, beyond what Siri can do.
 Say "Hey Siri, ask Tappy", then "play Telugu songs on Spotify". Tappy reads what is on screen, a decision model
 picks the next tap, Tappy makes it and checks the result, step by step, until the song plays.
 
-A side project inspired by [Computah for Mac](https://github.com/musubipapi/computah). The decision model is Jared Palmer's open
+> **Inspired by [Computah](https://github.com/musubipapi/computah).** Tappy is a side project that started from
+> Computah for Mac. Computah showed that a small "System One" choice model can drive real apps one step at a time.
+> Tappy takes that idea to the iPhone (and back to the Mac), and adds voice, a task pipeline, playbooks and a planner.
+> All credit for the original idea goes to the Computah project.
+
+The decision model is Jared Palmer's open
 **[Kev 0.8B](https://github.com/jaredpalmer/kev)** (`jaredpalmer/kev-0.8b`, served from your Mac), with Apple's
 on-device model as an offline fallback. TypeSafe's hosted Jev still works as an option.
 
