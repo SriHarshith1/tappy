@@ -13,6 +13,11 @@ export TEST_RUNNER_TYPESAFE_API_KEY="${TYPESAFE_API_KEY:-}"
 export TEST_RUNNER_KEV_URL="${KEV_URL:-}"
 export TEST_RUNNER_COMPUTAH_MODEL="${COMPUTAH_MODEL:-}"
 [ -n "${KEV_URL:-}" ] || unset TEST_RUNNER_KEV_URL
+# Anonymous telemetry upload (opt-in). Both must be set; see supabase/telemetry.sql.
+if [ -n "${COMPUTAH_SUPABASE_URL:-}" ] && [ -n "${COMPUTAH_SUPABASE_PUBLISHABLE_KEY:-}" ]; then
+  export TEST_RUNNER_COMPUTAH_SUPABASE_URL="$COMPUTAH_SUPABASE_URL"
+  export TEST_RUNNER_COMPUTAH_SUPABASE_PUBLISHABLE_KEY="$COMPUTAH_SUPABASE_PUBLISHABLE_KEY"
+fi
 echo "Starting Hands on $DEVICE. Leave this running until you hear \"Hands is ready\", then you may unplug."
 xcodebuild test -project ComputahMobile.xcodeproj -scheme Hands -destination "id=$DEVICE" \
   -allowProvisioningUpdates -only-testing:Hands/HandsRunner/testServe 2>&1 | grep --line-buffered -E "HANDS READY|error|Testing failed" || true

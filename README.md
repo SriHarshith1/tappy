@@ -43,8 +43,10 @@ The loop above runs inside a pipeline (`Sources/ComputahMobileCore/Pipeline`):
 3. **Recipe cache**: a task that worked is saved as a recipe with slots (`play {s0} on spotify`). The next matching request
    replays it with no model call. Risky taps still ask you. If the screen changes, Kev continues from that step.
 4. **Kev loop**: at most 3 tries, each from the current screen. Then: "That is not in my current capabilities yet."
-5. **Telemetry**: anonymous step shapes and outcomes go to a local queue. They are uploaded only when
-   `COMPUTAH_TELEMETRY_URL` is set. No request text, typed text or screen labels.
+5. **Telemetry**: anonymous step shapes and outcomes go to a local queue. They are uploaded to the Supabase table
+   `telemetry_runs` only when `COMPUTAH_SUPABASE_URL` and `COMPUTAH_SUPABASE_PUBLISHABLE_KEY` are set in `.env`.
+   No request text, typed text or screen labels. Run [supabase/telemetry.sql](supabase/telemetry.sql) once in the
+   Supabase SQL editor first.
 
 Spec: [docs/specs/2026-11-29-task-pipeline-design.md](docs/specs/2026-11-29-task-pipeline-design.md).
 

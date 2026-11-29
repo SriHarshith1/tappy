@@ -40,19 +40,25 @@ public struct TelemetryRecord: Sendable, Equatable, Codable {
     public let confirmations: Int
     public let steps: [TelemetryStep]
 
+    /// Column names of `public.telemetry_runs` (supabase/telemetry.sql).
+    enum CodingKeys: String, CodingKey {
+        case id, path, attempts, outcome, seconds, model, confirmations, steps
+        case installID = "install_id", date = "ran_at", taskClass = "task_class"
+    }
+
     public init(id: UUID = UUID(), installID: String, date: Date = Date(), taskClass: TaskClass, path: String, attempts: Int,
                 outcome: AgentOutcome, seconds: Double, model: String, confirmations: Int, steps: [RecipeStep]) {
         self.id = id
-        self.installID = installID
+        self.installID = installID.isEmpty ? "unknown" : String(installID.prefix(64))
         self.date = date
         self.taskClass = taskClass
         self.path = path
         self.attempts = attempts
         self.outcome = Self.kind(outcome)
         self.seconds = (seconds * 10).rounded() / 10
-        self.model = model
-        self.confirmations = confirmations
-        self.steps = steps.map(TelemetryStep.init)
+        self.model = model.isEmpty ? "unknown" : String(model.prefix(64))
+        self.confirmations = min(confirmations, 100)
+        self.steps = steps.prefix(100).map(TelemetryStep.init)
     }
 
     static func kind(_ outcome: AgentOutcome) -> String {
@@ -125,24 +131,34 @@ public final class TelemetryQueue: TelemetrySink, @unchecked Sendable {
     static let decoder: JSONDecoder = { let d = JSONDecoder(); d.dateDecodingStrategy = .iso8601; return d }()
 }
 
-/// Sends queued records to the collection endpoint (any HTTPS endpoint that takes a JSON array). Off until opted in.
+/// Sends queued records to the collection endpoint (a JSON array per POST). Off until opted in.
 public struct TelemetryUploader: Sendable {
     public let queue: TelemetryQueue
     public let endpoint: URL
-    public let apiKey: String?
+    public let headers: [String: String]
     public let transport: any HTTPTransport
     public var batchSize: Int
 
-    public init(queue: TelemetryQueue, endpoint: URL, apiKey: String? = nil, transport: any HTTPTransport = URLSession.shared,
-                batchSize: Int = 200) {
+    public init(queue: TelemetryQueue, endpoint: URL, headers: [String: String] = [:],
+                transport: any HTTPTransport = URLSession.shared, batchSize: Int = 200) {
         self.queue = queue
         self.endpoint = endpoint
-        self.apiKey = apiKey
+        self.headers = headers
         self.transport = transport
         self.batchSize = batchSize
     }
 
-    /// Sends one batch and removes it from the queue when the server accepts it. Returns how many were sent.
+    /// Inserts into `public.telemetry_runs` through the Supabase Data API with the project's publishable key
+    /// (`sb_publishable_…`, safe to ship; it maps to the insert-only `anon` role). Never pass the secret key.
+    public static func supabase(projectURL: URL, publishableKey: String, queue: TelemetryQueue,
+                                transport: any HTTPTransport = URLSession.shared) -> TelemetryUploader {
+        TelemetryUploader(queue: queue, endpoint: projectURL.appending(path: "rest/v1/telemetry_runs"),
+                          headers: ["apikey": publishableKey, "Prefer": "return=minimal"], transport: transport)
+    }
+
+    /// Sends one batch. Returns how many records left the queue.
+    /// A batch with a duplicate (409, an earlier send that landed) or a bad row (400) is retried one record at a time,
+    /// so one row can never block the queue. Other errors keep the records for the next flush.
     @discardableResult
     public func flush() async throws -> Int {
         let batch = Array(queue.pending().prefix(batchSize))
@@ -150,15 +166,30 @@ public struct TelemetryUploader: Sendable {
         guard endpoint.scheme == "https" || endpoint.host == "127.0.0.1" || endpoint.host == "localhost" else {
             throw ChoiceModelError.invalid("Telemetry endpoint must use HTTPS.")
         }
+        let status = try await post(batch)
+        if (200..<300).contains(status) {
+            queue.remove(Set(batch.map(\.id)))
+            return batch.count
+        }
+        guard status == 409 || status == 400 else { throw ChoiceModelError.service(status) }
+        var settled: Set<UUID> = []
+        defer { queue.remove(settled) }
+        for record in batch {
+            let one = try await post([record])
+            // 2xx: stored. 409: already stored. 400: the server will never accept it. All three leave the queue.
+            guard (200..<300).contains(one) || one == 409 || one == 400 else { throw ChoiceModelError.service(one) }
+            settled.insert(record.id)
+        }
+        return settled.count
+    }
+
+    private func post(_ records: [TelemetryRecord]) async throws -> Int {
         var request = URLRequest(url: endpoint)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        if let apiKey { request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization") }
-        request.httpBody = try TelemetryQueue.encoder.encode(batch)
-        let (_, response) = try await transport.send(request)
-        guard (200..<300).contains(response.statusCode) else { throw ChoiceModelError.service(response.statusCode) }
-        queue.remove(Set(batch.map(\.id)))
-        return batch.count
+        for (name, value) in headers { request.setValue(value, forHTTPHeaderField: name) }
+        request.httpBody = try TelemetryQueue.encoder.encode(records)
+        return try await transport.send(request).1.statusCode
     }
 }
 

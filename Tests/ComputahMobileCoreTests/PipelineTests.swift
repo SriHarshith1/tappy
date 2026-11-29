@@ -208,6 +208,52 @@ func tempURL(_ name: String) -> URL {
         #expect(queue.pending().isEmpty)
     }
 
+    func queued(_ n: Int) -> TelemetryQueue {
+        let queue = TelemetryQueue(url: tempURL("t.jsonl"))
+        for _ in 0..<n {
+            queue.record(TelemetryRecord(installID: "i", taskClass: .safe, path: "kev", attempts: 1, outcome: .completed("x"),
+                                         seconds: 0, model: "m", confirmations: 0, steps: []))
+        }
+        return queue
+    }
+
+    @Test func recordUsesTableColumnNames() throws {
+        let record = TelemetryRecord(installID: "", taskClass: .needsReview, path: "cache", attempts: 1, outcome: .failed("x"),
+                                     seconds: 0, model: "", confirmations: 0, steps: [])
+        let keys = try #require(try JSONSerialization.jsonObject(with: TelemetryQueue.encoder.encode(record)) as? [String: Any]).keys
+        #expect(Set(keys) == ["id", "install_id", "ran_at", "task_class", "path", "attempts", "outcome", "seconds", "model",
+                              "confirmations", "steps"])
+        #expect(record.installID == "unknown" && record.model == "unknown", "empty values would break the table's checks")
+    }
+
+    @Test func supabasePresetTargetsTableWithPublishableKey() async throws {
+        let transport = FakeTransport([(201, "")])
+        let up = TelemetryUploader.supabase(projectURL: URL(string: "https://abc.supabase.co")!, publishableKey: "sb_publishable_x",
+                                            queue: queued(1), transport: transport)
+        #expect(try await up.flush() == 1)
+        #expect(transport.urls.first?.absoluteString == "https://abc.supabase.co/rest/v1/telemetry_runs")
+        #expect(transport.headers.first?["apikey"] == "sb_publishable_x")
+        #expect(transport.headers.first?["Prefer"] == "return=minimal")
+        #expect(transport.headers.first?["Authorization"] == nil)
+    }
+
+    @Test func duplicateOrBadRowNeverBlocksTheQueue() async throws {
+        let queue = queued(3)
+        // Batch fails with a duplicate; then one stored, one already stored, one rejected for good.
+        let up = TelemetryUploader(queue: queue, endpoint: URL(string: "https://example.com/t")!,
+                                   transport: FakeTransport([(409, ""), (201, ""), (409, ""), (400, "")]))
+        #expect(try await up.flush() == 3)
+        #expect(queue.pending().isEmpty)
+    }
+
+    @Test func serverErrorDuringRetryKeepsTheRest() async throws {
+        let queue = queued(3)
+        let up = TelemetryUploader(queue: queue, endpoint: URL(string: "https://example.com/t")!,
+                                   transport: FakeTransport([(409, ""), (201, ""), (503, "")]))
+        await #expect(throws: ChoiceModelError.self) { try await up.flush() }
+        #expect(queue.pending().count == 2)
+    }
+
     @Test func plainHTTPEndpointIsRefused() async {
         let queue = TelemetryQueue(url: tempURL("t.jsonl"))
         queue.record(TelemetryRecord(installID: "i", taskClass: .safe, path: "kev", attempts: 1, outcome: .cancelled,

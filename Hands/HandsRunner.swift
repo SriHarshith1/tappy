@@ -27,9 +27,10 @@ final class HandsRunner: XCTestCase {
                                  maxActionOptions: settings.primary == .jev ? 160 : 64)
             return TaskPipeline(loop: loop, store: recipes, telemetry: queue, installID: installID)
         }
-        // Upload is opt-in: only with a collection endpoint configured.
-        if let endpoint = env["COMPUTAH_TELEMETRY_URL"].flatMap(URL.init(string:)) {
-            let uploader = TelemetryUploader(queue: queue, endpoint: endpoint, apiKey: env["COMPUTAH_TELEMETRY_KEY"])
+        // Upload is opt-in: only with a Supabase project URL and publishable key configured.
+        if let project = env["COMPUTAH_SUPABASE_URL"].flatMap(URL.init(string:)),
+           let key = env["COMPUTAH_SUPABASE_PUBLISHABLE_KEY"], key.hasPrefix("sb_publishable_") {
+            let uploader = TelemetryUploader.supabase(projectURL: project, publishableKey: key, queue: queue)
             Task.detached {
                 while !Task.isCancelled {
                     _ = try? await uploader.flush()

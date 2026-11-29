@@ -106,8 +106,15 @@ It **never** holds the request text, typed text, slot values, element labels, or
 
 Delivery:
 - `TelemetryQueue` appends each record as one JSON line to a local file.
-- `TelemetryUploader` sends the queue in batches to a configured HTTPS endpoint and clears the lines it sent. The endpoint and opt-in are settings. Upload is **off** until the user turns it on and an endpoint is set.
-- The backend DB is not chosen yet. Any endpoint that accepts a JSON array of records works (for example a Supabase table behind an edge function). Failed runs in the DB become new eval cases.
+- `TelemetryUploader` sends the queue in batches over HTTPS and clears the lines it sent. Upload is **off** until both `COMPUTAH_SUPABASE_URL` and `COMPUTAH_SUPABASE_PUBLISHABLE_KEY` are set.
+- A batch that gets 409 (duplicate, from an earlier send that landed) or 400 (a row the table refuses) is sent again one record at a time. Stored, duplicate and refused rows all leave the queue, so one row can never block it. Other errors keep the rows for the next flush (every 5 minutes).
+
+Backend (decision: Supabase table), in `supabase/telemetry.sql`:
+- Table `public.telemetry_runs`. The columns match the record's JSON keys (`install_id`, `ran_at`, `task_class` …).
+- Check constraints limit every column: enums for class, path and outcome, length limits, at most 100 steps and 16 KB of step JSON.
+- RLS is on. The `anon` role (the app, with the publishable key `sb_publishable_…` in the `apikey` header) has INSERT only, with no SELECT, UPDATE or DELETE. New tables are not exposed to the Data API by default (changelog 2026-04-28), so the SQL grants INSERT explicitly.
+- View `public.telemetry_failures` (`security_invoker`, no anon grant) lists failed runs for new eval cases.
+- Known risk: the publishable key ships in the app, so anyone can insert rows that pass the checks. If spam appears, move the insert behind an Edge Function with rate limits.
 
 ## Events
 
@@ -125,10 +132,10 @@ New `AgentEvent` cases: `classified(String)`, `replaying(String)`, `fellBack(Str
 - Recipe: template building, matching with slots, quotes, no match.
 - Replayer: full replay, divergence, confirmation on risky taps.
 - Pipeline: cache hit with no loop model calls, miss → save recipe, one-off is never cached, plan declined touches nothing, 3 failed tries → capability message, divergence → Kev continues.
-- Telemetry: records hold no request text or labels; uploader sends and clears.
+- Telemetry: records hold no request text or labels; keys match the table columns; the Supabase preset uses the right URL and headers; uploader sends and clears; 409 and 400 never block the queue; other errors keep the rows.
 
 ## Not in scope
 
-- Choosing and hosting the telemetry backend.
+- Running `supabase/telemetry.sql` on the Supabase project (the user does this once).
 - The on-device Kev MLX port.
 - Building the Hands and App targets in Xcode (needs `xcode-select` set to Xcode).
