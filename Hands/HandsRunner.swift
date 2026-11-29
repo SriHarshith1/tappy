@@ -13,7 +13,7 @@ final class HandsRunner: XCTestCase {
         XCTAssertGreaterThanOrEqual(token.count, 16, "No App Group container; pass TEST_RUNNER_COMPUTAH_TOKEN")
 
         let settings = ModelSettings(
-            primary: ModelSettings.Primary(rawValue: env["COMPUTAH_MODEL"] ?? "") ?? (env["KEV_URL"] != nil ? .kev : .jev),
+            primary: ModelSettings.Primary(rawValue: env["COMPUTAH_MODEL"] ?? "") ?? .kev,
             jevKey: env["TYPESAFE_API_KEY"], kevURL: env["KEV_URL"].flatMap(URL.init(string:)))
         let speaker = Speaker()
         let driver = XCUIScreenDriver(catalog: .standard)

@@ -9,7 +9,7 @@ public struct ModelSettings: Sendable, Equatable, Codable {
     /// Fall back to the on-device model when the primary cannot answer.
     public var localFallback: Bool
 
-    public init(primary: Primary = .jev, jevKey: String? = nil, kevURL: URL? = nil, localFallback: Bool = true) {
+    public init(primary: Primary = .kev, jevKey: String? = nil, kevURL: URL? = nil, localFallback: Bool = true) {
         self.primary = primary
         self.jevKey = jevKey
         self.kevURL = kevURL
@@ -26,7 +26,7 @@ public struct AgentStatus: Sendable, Equatable, Codable {
     public var settings: ModelSettings.Primary
 
     public init(command: String? = nil, running: Bool = false, events: [AgentEvent] = [], outcome: AgentOutcome? = nil,
-                pendingConfirmation: String? = nil, settings: ModelSettings.Primary = .jev) {
+                pendingConfirmation: String? = nil, settings: ModelSettings.Primary = .kev) {
         self.command = command
         self.running = running
         self.events = events

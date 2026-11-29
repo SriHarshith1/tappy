@@ -5,8 +5,9 @@ Control your iPhone with your voice, beyond what Siri can do.
 Say "Hey Siri, ask Computah", then "play Telugu songs on Spotify". Computah reads what is on screen, a decision model
 picks the next tap, Computah makes it and checks the result, step by step, until the song plays.
 
-Based on [Computah for Mac](https://github.com/musubipapi/computah). The decision model is TypeSafe's **Jev** or
-Jared Palmer's open **[Kev](https://github.com/jaredpalmer/kev)**, with Apple's on-device model as an offline fallback.
+Based on [Computah for Mac](https://github.com/musubipapi/computah). The decision model is Jared Palmer's open
+**[Kev 0.8B](https://github.com/jaredpalmer/kev)** (`jaredpalmer/kev-0.8b`, served from your Mac), with Apple's
+on-device model as an offline fallback. TypeSafe's hosted Jev still works as an option.
 
 **This is an experiment for personal use.** It drives apps through Xcode's UI-testing system, so it needs Developer
 Mode and your own Apple signing, and it cannot be distributed on the App Store. The model can choose the wrong action.
@@ -21,7 +22,7 @@ flowchart LR
     I --> C["HandsClient"]
     C -- "localhost:8100 + token" --> H
     subgraph H["Hands (UI-test runner on the iPhone)"]
-        O["observe<br/>read screen tree"] --> D["decide<br/>Jev / Kev / Apple FM"]
+        O["observe<br/>read screen tree"] --> D["decide<br/>Kev 0.8B / Apple FM"]
         D --> K["check<br/>IDs, safety"] --> A["act<br/>tap, type, swipe, deep link"]
         A --> V["verify<br/>read again"] -- "more to do" --> O
     end
@@ -70,10 +71,11 @@ You need a Mac with Xcode 26+, an iPhone on iOS 26+, and an Apple ID.
    you own (also in `Sources/ComputahMobileKit/Pairing.swift`). Run `xcodegen` again.
 3. On the iPhone: Settings → Privacy & Security → Developer Mode → On.
 4. Run the **Computah** scheme on the phone once to install the app.
-5. Pick a decision model:
-   - **Jev:** `cp .env.example .env`, add `TYPESAFE_API_KEY`.
-   - **Kev:** run `scripts/serve-kev.sh` on your Mac (Kev-4B needs a 32 GB Mac; use `MODEL=jaredpalmer/kev-0.8b`
-     on smaller ones) and put `KEV_URL=http://<mac-ip>:8009` in `.env`.
+5. Serve the decision model, Kev 0.8B:
+   - Run `scripts/serve-kev.sh` on your Mac. It serves `jaredpalmer/kev-0.8b` (any Apple Silicon Mac; validated
+     context 8,192 tokens). `MODEL=jaredpalmer/kev-4b` picks a larger Kev.
+   - `cp .env.example .env` and set `KEV_URL=http://<mac-ip>:8009`.
+   - Optional instead: hosted Jev with `TYPESAFE_API_KEY` and `COMPUTAH_MODEL=jev`.
 6. `scripts/start-hands.sh`. When the phone says "Hands is ready" you can unplug it.
 7. Open Computah once so it pairs, choose the model in Settings, then try "Hey Siri, ask Computah".
 

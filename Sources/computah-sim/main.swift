@@ -1,7 +1,7 @@
 import Foundation
 import ComputahMobileCore
 
-/// Runs the real agent loop with a live decision model against a simulated iPhone, so Jev or Kev can be tried
+/// Runs the real agent loop with a live decision model against a simulated iPhone, so Kev (or Jev) can be tried
 /// without Xcode or a device.
 ///
 ///     KEV_URL=http://127.0.0.1:8009 swift run computah-sim "play telugu songs on spotify"

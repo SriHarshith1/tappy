@@ -7,7 +7,7 @@ public enum SettingsStore {
 
     public static func load() -> ModelSettings {
         let d = defaults
-        return ModelSettings(primary: ModelSettings.Primary(rawValue: d.string(forKey: "primary") ?? "") ?? .jev,
+        return ModelSettings(primary: ModelSettings.Primary(rawValue: d.string(forKey: "primary") ?? "") ?? .kev,
                              jevKey: KeyStore.read(),
                              kevURL: d.string(forKey: "kevURL").flatMap(URL.init(string:)),
                              localFallback: d.object(forKey: "localFallback") as? Bool ?? true)

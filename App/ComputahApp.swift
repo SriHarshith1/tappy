@@ -171,8 +171,8 @@ struct SettingsView: View {
             Form {
                 Section("Decision model") {
                     Picker("Model", selection: $model.settings.primary) {
-                        Text("Jev (TypeSafe cloud)").tag(ModelSettings.Primary.jev)
-                        Text("Kev (your server)").tag(ModelSettings.Primary.kev)
+                        Text("Kev 0.8B (your Mac)").tag(ModelSettings.Primary.kev)
+                        Text("Jev (TypeSafe cloud, optional)").tag(ModelSettings.Primary.jev)
                         Text("On-device (Apple)").tag(ModelSettings.Primary.local)
                     }
                     if model.settings.primary == .jev {

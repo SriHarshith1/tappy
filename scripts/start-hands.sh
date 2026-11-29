@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Starts Hands on a connected iPhone. Run after every phone restart. Hands keeps running after you unplug.
-#   TYPESAFE_API_KEY=...            use Jev (default)
-#   KEV_URL=http://<mac-ip>:8009    use Kev served from your Mac (see README)
+#   KEV_URL=http://<mac-ip>:8009    Kev 0.8B served from your Mac (default; scripts/serve-kev.sh)
+#   TYPESAFE_API_KEY=...            optional: hosted Jev instead
 #   COMPUTAH_MODEL=jev|kev|local    force a model
 set -euo pipefail
 cd "$(dirname "$0")/.."
