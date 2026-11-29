@@ -78,4 +78,32 @@ public struct Catalog: Sendable, Equatable, Codable {
         LinkTemplate("run_shortcut", "Run the user's Shortcut whose name is in the request.", "shortcuts://run-shortcut?name={q}", app: "com.apple.shortcuts"),
         LinkTemplate("sms_compose", "Start a new text message with a body from the request.", "sms:&body={q}", app: "com.apple.MobileSMS"),
     ])
+
+    /// macOS apps for Tappy on the Mac. Spotify and Apple Music keep their iOS bundle IDs, so the play playbook works
+    /// the same. YouTube has no Mac app: it is a web search in the default browser.
+    public static let mac = Catalog(apps: [
+        AppEntry("com.apple.finder", "Finder", aliases: ["files"]),
+        AppEntry("com.apple.systempreferences", "System Settings", aliases: ["settings", "system preferences"]),
+        AppEntry("com.apple.Safari", "Safari", aliases: ["browser"]),
+        AppEntry("com.apple.MobileSMS", "Messages", aliases: ["imessage", "texts"]),
+        AppEntry("com.apple.mail", "Mail"),
+        AppEntry("com.apple.iCal", "Calendar"),
+        AppEntry("com.apple.reminders", "Reminders"),
+        AppEntry("com.apple.Notes", "Notes"),
+        AppEntry("com.apple.Maps", "Maps", aliases: ["Apple Maps"]),
+        AppEntry("com.apple.Music", "Music", aliases: ["Apple Music"]),
+        AppEntry("com.apple.Photos", "Photos"),
+        AppEntry("com.apple.shortcuts", "Shortcuts"),
+        AppEntry("com.spotify.client", "Spotify"),
+        AppEntry("com.apple.Terminal", "Terminal"),
+        AppEntry("com.google.Chrome", "Google Chrome", aliases: ["chrome"]),
+    ], links: [
+        LinkTemplate("spotify_search", "Open Spotify search results for words from the request.", "spotify:search:{q}", app: "com.spotify.client"),
+        LinkTemplate("music_search", "Open Apple Music search for words from the request.", "music://music.apple.com/search?term={q}", app: "com.apple.Music"),
+        LinkTemplate("maps_search", "Search Apple Maps for a place from the request.", "maps://?q={q}", app: "com.apple.Maps"),
+        LinkTemplate("maps_directions", "Start Apple Maps directions to a place from the request.", "maps://?daddr={q}", app: "com.apple.Maps"),
+        LinkTemplate("web_search", "Search the web for words from the request.", "https://duckduckgo.com/?q={q}", app: "com.apple.Safari"),
+        LinkTemplate("youtube_web", "Search YouTube on the web for words from the request.", "https://www.youtube.com/results?search_query={q}", app: "com.apple.Safari"),
+        LinkTemplate("run_shortcut", "Run the user's Shortcut whose name is in the request.", "shortcuts://run-shortcut?name={q}", app: "com.apple.shortcuts"),
+    ])
 }

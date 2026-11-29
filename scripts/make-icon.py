@@ -75,7 +75,44 @@ def draw(colours):
     return out
 
 
+def mac_icon(path, pixel=32, inset=100, radius=185):
+    """macOS icon: the Pip art on a rounded lilac square with a transparent margin (macOS does not mask icons)."""
+    background, outline, body, wave = map(rgb, VARIANTS["AppIcon.png"])
+    palette = {"X": outline, "W": body, "A": wave, "B": wave, "C": wave}
+    grid = art()
+    cols = [x for row in grid for x, c in enumerate(row) if c != "."]
+    used = [y for y, row in enumerate(grid) if any(c != "." for c in row)]
+    ox = (SIZE - (max(cols) - min(cols) + 1) * pixel) // 2 - min(cols) * pixel
+    oy = (SIZE - (max(used) - min(used) + 1) * pixel) // 2 - min(used) * pixel
+    lo, hi = inset, SIZE - inset
+    rows = []
+    for py in range(SIZE):
+        line = bytearray()
+        for px in range(SIZE):
+            # Inside the rounded square?
+            cx = min(max(px, lo + radius), hi - radius)
+            cy = min(max(py, lo + radius), hi - radius)
+            inside = lo <= px < hi and lo <= py < hi and (px - cx) ** 2 + (py - cy) ** 2 <= radius ** 2
+            if not inside:
+                line += b"\x00\x00\x00\x00"
+                continue
+            gx, gy = (px - ox) // pixel, (py - oy) // pixel
+            c = grid[gy][gx] if 0 <= gy < 20 and 0 <= gx < 20 and px >= ox and py >= oy else "."
+            line += palette.get(c, background) + b"\xff"
+        rows.append(bytes(line))
+    raw = b"".join(b"\x00" + row for row in rows)
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
+    path.write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", SIZE, SIZE, 8, 6, 0, 0, 0))
+                     + chunk(b"IDAT", zlib.compress(raw, 9)) + chunk(b"IEND", b""))
+
+
 def main():
+    import sys
+    if len(sys.argv) > 2 and sys.argv[1] == "--mac":
+        mac_icon(Path(sys.argv[2]))
+        print("wrote", sys.argv[2])
+        return
     folder = Path(__file__).resolve().parent.parent / "App" / "Assets.xcassets" / "AppIcon.appiconset"
     folder.mkdir(parents=True, exist_ok=True)
     for name, colours in VARIANTS.items():
