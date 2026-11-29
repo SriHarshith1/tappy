@@ -33,7 +33,7 @@ import Testing
 
 @Suite struct SafetyTests {
     @Test func secureAndHiddenElementsAreNeverOffered() {
-        let loop = AgentLoop(model: FailingModel(), screen: FakeScreen([spotifyResults]))
+        let loop = AgentLoop(model: FailingModel(), screen: FakeScreen([spotifyResults]), maxMenuItems: 12)
         let ids = loop.menu(for: "play rain sounds", screen: spotifyResults, progress: []).map(\.id)
         #expect(!ids.contains { $0.hasPrefix("e11_") || $0.hasPrefix("e12_") })
         #expect(ids.contains("e1_type") && ids.contains("e7_tap") && ids.contains("swipe_up"))
@@ -53,24 +53,23 @@ import Testing
     @Test func playsTeluguSongsOnSpotify() async {
         let command = "play telugu songs on spotify"
         let model = ScriptedModel([
-            ["next": "link_spotify_search"],
-            ["outcome": "progress"],
-            ["next": "e7_tap"],
-            ["outcome": "progress"],
-            ["next": "e3_tap"],
-            ["outcome": "complete"],
+            ["outcome": "not_yet"],     // the playbook searched with no model call
+            ["next": "e7_tap"],         // the model picks among the results only
+            ["outcome": "not_yet"],     // the playbook taps Play, then sees music playing: no more model calls
         ])
-        let screen = FakeScreen([.home, spotifyResults, spotifyResults, playlist, playlist, playlist])
+        let screen = FakeScreen([.home, spotifyResults, spotifyResults, playlist, playlist, nowPlaying])
         let outcome = await AgentLoop(model: model, screen: screen).run(command)
         #expect(outcome == .completed("tap “Play”"))
         #expect(screen.actions == [.openURL(URL(string: "spotify:search:telugu%20songs")!), .tap(elementID: "e7"), .tap(elementID: "e3")])
-        #expect(model.calls[4].state["verified_progress"]?.contains("tap “Top Telugu Hits, Playlist”") == true)
+        #expect(model.calls.count == 3)
+        #expect(model.calls[2].state["dispatched_action"] == "tap “Top Telugu Hits, Playlist”")
     }
 
     @Test func opensAppFromCatalog() async {
-        let model = ScriptedModel([["next": "open_com.apple.Preferences"], ["outcome": "complete"]])
-        let screen = FakeScreen([.home])
+        let model = ScriptedModel([])
+        let screen = FakeScreen([.home, settingsHome])
         #expect(await AgentLoop(model: model, screen: screen).run("open settings") == .completed("open Settings"))
+        #expect(model.calls.isEmpty, "the playbook opened the app and saw it in front")
         #expect(screen.actions == [.openApp(bundleID: "com.apple.Preferences")])
     }
 
@@ -116,7 +115,7 @@ import Testing
             ["next": "swipe_down"], ["outcome": "no_effect"],
         ])
         let screen = FakeScreen([playlist])
-        #expect(await AgentLoop(model: model, screen: screen).run("find more") == .uncertain("Nothing changed after I tried to scroll up."))
+        #expect(await AgentLoop(model: model, screen: screen, maxMenuItems: 12).run("find more") == .uncertain("Nothing changed after I tried to scroll up."))
         #expect(screen.actions.count == 2)
     }
 
@@ -129,7 +128,7 @@ import Testing
         let script: [[String: String?]] = [["next": "swipe_up"], ["outcome": "progress"], ["next": "swipe_down"], ["outcome": "progress"],
                                            ["next": "back"], ["outcome": "progress"]]
         let screens = Array(repeating: [playlist, spotifyResults], count: 4).flatMap { $0 }
-        let loop = AgentLoop(model: ScriptedModel(script), screen: FakeScreen(screens), maxSteps: 3)
+        let loop = AgentLoop(model: ScriptedModel(script), screen: FakeScreen(screens), maxSteps: 3, maxMenuItems: 12)
         #expect(await loop.run("keep going") == .uncertain("I ran out of steps after 3 tries."))
     }
 
@@ -233,7 +232,7 @@ import Testing
 
     @Test func runReportsOutcomeAndSpeaks() async throws {
         let spoken = SpokenLog()
-        let svc = service([["next": "open_com.spotify.client"], ["outcome": "complete"]], screens: [.home], spoken: spoken)
+        let svc = service([], screens: [.home, spotifyHome], spoken: spoken)
         let router = HandsRouter(service: svc, token: Self.token)
         let response = await router.handle(method: "POST", path: "/run", headers: [HandsRouter.tokenHeader: Self.token],
                                            body: Data(#"{"command":"open spotify"}"#.utf8))

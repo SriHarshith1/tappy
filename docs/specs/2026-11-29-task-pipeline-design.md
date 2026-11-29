@@ -143,6 +143,27 @@ Live result (Kev 0.8B, simulated phone, "play telugu songs on spotify"): it sear
 tapped a Telugu playlist. On the results and playlist screens its top pick is only about 0.2 among 9 items, so it is
 not reliable inside apps yet. Next: compare models (Apple Foundation Models, TinyJev 0.6B) on the same tasks.
 
+## Revision: app playbooks and smaller questions (2026-11-29, second live run)
+
+Goal: keep a small open model (Kev 0.8B, phone-sized) and give it only small, concrete questions.
+
+- **Playbooks** (`Agent/Playbooks.swift`) know the usual path for common tasks and are asked before the general menu.
+  Each returns a code step (no model), a narrowed choice (at most 4 items), or "done".
+  - `OpenAppPlaybook`: "open settings" → open the app; done when it is in front.
+  - `PlayMediaPlaybook` (Spotify, YouTube, Apple Music): search link → the model picks among at most 4 results
+    that share words with the request → tap Play/Shuffle → done when a Pause button or "Now playing" shows.
+- **A playbook decides "done"** for its task, after each step and after a recipe replay. A model "complete" is ignored
+  while the playbook still has a step; when the playbook sees the task done, no model check is needed.
+- **Agreement on narrowed lists**: when `none_here` wins by under 0.1, the model's best item is taken, because every
+  item in a playbook's list is already code-approved.
+- **General menu**: at most 5 items plus "done".
+- **Verify** is one yes/no question ("Is the whole request now done on this screen?"); progress vs no effect is the
+  screen comparison.
+
+Live result (Kev 0.8B on the Mac, simulated phone): "play telugu songs on spotify" plays in 0.4 s with 2 small model
+questions; the second run replays the recipe with no model call (0.0 s). The simulator only models Spotify, so
+other apps are not tested yet.
+
 ## Events
 
 New `AgentEvent` cases: `classified(String)`, `replaying(String)`, `fellBack(String)`, `retrying(Int)`. The app's event list shows them.

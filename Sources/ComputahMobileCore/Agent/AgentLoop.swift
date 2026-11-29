@@ -53,10 +53,12 @@ public struct AgentLoop: AgentRunner {
     public var maxActionOptions: Int
     /// Menu items the model chooses from (plus "done"). Small models choose better from short menus.
     public var maxMenuItems: Int
+    /// Known paths for common tasks, asked before the general menu.
+    public var playbooks: [any Playbook]
 
     public init(model: any ChoiceModel, screen: any ScreenDriver, catalog: Catalog = .standard,
                 gate: any ConfirmationGate = AlwaysDeny(), maxSteps: Int = 15, maxNoEffect: Int = 2,
-                maxActionOptions: Int = 160, maxMenuItems: Int = 8) {
+                maxActionOptions: Int = 160, maxMenuItems: Int = 5, playbooks: [any Playbook] = Playbooks.standard) {
         self.model = model
         self.screen = screen
         self.catalog = catalog
@@ -65,6 +67,7 @@ public struct AgentLoop: AgentRunner {
         self.maxNoEffect = maxNoEffect
         self.maxActionOptions = maxActionOptions
         self.maxMenuItems = maxMenuItems
+        self.playbooks = playbooks
     }
 
     public func run(_ command: String, events: @escaping @Sendable (AgentEvent) -> Void = { _ in }) async -> AgentOutcome {
@@ -112,7 +115,13 @@ public struct AgentLoop: AgentRunner {
                 events(.acted(summary))
 
                 let after = try await screen.snapshot()
-                var verdict = try await verify(source: source, before: before, after: after, summary: summary, progress: progress)
+                // A playbook that owns this task decides "done" from the screen; the model is asked only otherwise.
+                let request = ParsedRequest(source.source, catalog: catalog)
+                let doneSoFar = progress + [summary]
+                let owner = playbooks.lazy.compactMap { $0.next(request, screen: after, progress: doneSoFar, catalog: self.catalog) }.first
+                var verdict = owner == .done ? "complete"
+                    : try await verify(source: source, before: before, after: after, summary: summary, progress: progress)
+                if verdict == "complete", let owner, owner != .done { verdict = "not_yet" }
                 // The screen is evidence the model cannot overrule: a visible change is progress, an unchanged screen is not.
                 if verdict != "complete" && verdict != "progress" && after != before {
                     verdict = "progress"
@@ -163,9 +172,27 @@ public struct AgentLoop: AgentRunner {
                          limit: maxMenuItems, maxElements: maxActionOptions)
     }
 
-    /// Code builds the menu of concrete next steps; the model answers one question: which item.
+    /// A playbook first: it may know the step (no model), narrow it to a few items, or see that the task is done.
+    /// Otherwise code builds the general menu. Either way the model answers at most one small question.
     func decide(source: SourceTokens, screen: ScreenSnapshot, progress: [String]) async throws -> Step {
-        let items = menu(for: source.source, screen: screen, progress: progress)
+        let request = ParsedRequest(source.source, catalog: catalog)
+        if let step = playbooks.lazy.compactMap({ $0.next(request, screen: screen, progress: progress, catalog: self.catalog) }).first {
+            switch step {
+            case .done: return .done
+            case .act(let item):
+                guard let action = item.action, let recorded = item.recorded else { return .done }
+                return .act(action, item.summary, recorded)
+            case .choose(let items):
+                return try await pick(from: items, narrowed: true, source: source, screen: screen, progress: progress)
+            }
+        }
+        return try await pick(from: menu(for: source.source, screen: screen, progress: progress), narrowed: false,
+                              source: source, screen: screen, progress: progress)
+    }
+
+    /// One question: which of these items. `narrowed`: a playbook already kept only code-approved candidates.
+    func pick(from items: [MenuItem], narrowed: Bool, source: SourceTokens, screen: ScreenSnapshot, progress: [String]) async throws -> Step {
+        guard !items.isEmpty else { return .abstain("Nothing on this screen fits the request.") }
         let question = ChoiceQuestion(key: "next", instructions: "Choose the one next step that moves the request forward on this screen.",
                                       options: items.map { ChoiceOption($0.id, $0.text) })
         let state = [
@@ -174,7 +201,7 @@ public struct AgentLoop: AgentRunner {
             "observed_scene": screen.scene,
         ]
         let answer = try await model.choose(state: state, questions: [question])["next"]
-        guard let id = answer?.choice ?? answer.flatMap({ Self.agreedPick($0, items: items) }) else {
+        guard let id = answer?.choice ?? answer.flatMap({ Self.agreedPick($0, items: items, narrowed: narrowed) }) else {
             return .abstain("I wasn't sure what to do next.")
         }
         guard let item = items.first(where: { $0.id == id }) else { return .abstain("That option is not on the menu.") }
@@ -182,13 +209,14 @@ public struct AgentLoop: AgentRunner {
         return .act(action, item.summary, recorded)
     }
 
-    /// Small models over-pick `none_here`. When it wins by less than `closeCall`, and the model's best real item is the
-    /// same item the code ranked first, code and model agree: take it. Risky items still go through the gate.
-    static func agreedPick(_ answer: ChoiceAnswer, items: [MenuItem], closeCall: Double = 0.1) -> String? {
-        guard let codeTop = items.first, codeTop.id != ActionMenu.doneID,
-              let pNone = answer.probabilities[SystemOneClient.noneID] else { return nil }
-        let real = answer.probabilities.filter { $0.key != SystemOneClient.noneID }
-        guard let best = real.max(by: { $0.value < $1.value }), best.key == codeTop.id, pNone - best.value < closeCall else { return nil }
+    /// Small models over-pick `none_here`. When it wins by less than `closeCall`, take the model's best real item if code
+    /// agrees: on the general menu it must be the item code ranked first; on a playbook's narrowed list every item is
+    /// already code-approved. Risky items still go through the gate.
+    static func agreedPick(_ answer: ChoiceAnswer, items: [MenuItem], narrowed: Bool = false, closeCall: Double = 0.1) -> String? {
+        guard let codeTop = items.first, let pNone = answer.probabilities[SystemOneClient.noneID] else { return nil }
+        let real = answer.probabilities.filter { $0.key != SystemOneClient.noneID && $0.key != ActionMenu.doneID }
+        guard let best = real.max(by: { $0.value < $1.value }), pNone - best.value < closeCall,
+              narrowed ? items.contains(where: { $0.id == best.key }) : best.key == codeTop.id else { return nil }
         return best.key
     }
 
@@ -202,11 +230,11 @@ public struct AgentLoop: AgentRunner {
             "scene_before": before.scene,
             "scene_after": after.scene,
         ]
-        let question = ChoiceQuestion(key: "outcome", instructions: "Compare the screen before and after the dispatched action.", options: [
-            ChoiceOption("complete", "The whole request is now visibly satisfied."),
-            ChoiceOption("progress", "The action visibly advanced the request, and work remains."),
-            ChoiceOption("no_effect", "The screen shows no effect that advances the request."),
+        // One yes/no question. Whether anything changed is code's call (the screen comparison in `execute`).
+        let question = ChoiceQuestion(key: "outcome", instructions: "Is the whole request now done on this screen?", options: [
+            ChoiceOption("complete", "Yes. The screen shows the whole request is done."),
+            ChoiceOption("not_yet", "No. Some of the request is still not done."),
         ])
-        return try await model.choose(state: state, questions: [question])["outcome"]?.choice ?? "no_effect"
+        return try await model.choose(state: state, questions: [question])["outcome"]?.choice ?? "not_yet"
     }
 }

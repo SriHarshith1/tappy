@@ -1,0 +1,88 @@
+import Foundation
+
+/// What a playbook says about the next step.
+public enum PlaybookStep: Sendable, Equatable {
+    /// Code knows the step: no model call.
+    case act(MenuItem)
+    /// Code narrows the choice to a few items (at most 4); the model picks one.
+    case choose([MenuItem])
+    /// The screen shows the request is done.
+    case done
+}
+
+/// Code that knows the usual path through a kind of task. A playbook answers only when the screen fits its path;
+/// otherwise it returns nil and the general menu takes over.
+public protocol Playbook: Sendable {
+    func next(_ request: ParsedRequest, screen: ScreenSnapshot, progress: [String], catalog: Catalog) -> PlaybookStep?
+}
+
+public enum Playbooks {
+    public static let standard: [any Playbook] = [OpenAppPlaybook(), PlayMediaPlaybook()]
+}
+
+/// "open settings": open the app, then done when it is in front.
+public struct OpenAppPlaybook: Playbook {
+    public init() {}
+    static let verbs: Set<String> = ["open", "launch", "start"]
+
+    public func next(_ request: ParsedRequest, screen: ScreenSnapshot, progress: [String], catalog: Catalog) -> PlaybookStep? {
+        guard let app = request.app, request.query == nil, !request.words.isDisjoint(with: Self.verbs),
+              app.bundleID != "com.apple.springboard" else { return nil }
+        if screen.bundleID == app.bundleID { return .done }
+        return .act(ActionMenu.item("open_\(app.bundleID)", "Open \(app.name).", .openApp(bundleID: app.bundleID),
+                                    "open \(app.name)", .openApp(bundleID: app.bundleID), 100))
+    }
+}
+
+/// "play telugu songs on spotify": search link → pick a result → tap Play → done when something plays.
+public struct PlayMediaPlaybook: Playbook {
+    public init() {}
+    static let verbs: Set<String> = ["play", "listen", "watch"]
+    /// Media apps and their search links.
+    static let links = ["com.spotify.client": "spotify_search", "com.google.ios.youtube": "youtube_search", "com.apple.Music": "music_search"]
+
+    public func next(_ request: ParsedRequest, screen: ScreenSnapshot, progress: [String], catalog: Catalog) -> PlaybookStep? {
+        guard !request.words.isDisjoint(with: Self.verbs), let query = request.query else { return nil }
+        // The named app, or the media app already in front.
+        guard let appID = request.app?.bundleID ?? (Self.links[screen.bundleID] != nil ? screen.bundleID : nil),
+              let linkID = Self.links[appID], let link = catalog.links.first(where: { $0.id == linkID }),
+              let url = link.url(value: query) else { return nil }
+
+        if screen.bundleID == appID && Self.isPlaying(screen) { return .done }
+        let search = ActionMenu.linkItem(link, url, query, catalog, score: 100)
+        let searched = progress.contains(search.summary)
+        guard screen.bundleID == appID, searched else { return searched ? nil : .act(search) }
+
+        let offered = screen.elements.filter(SafetyPolicy.isOffered)
+        // A page with a Play (or Shuffle) button is the chosen playlist, album or video: start it.
+        if let play = offered.first(where: { $0.role == .button && ["play", "shuffle play", "shuffle"].contains($0.label.lowercased()) }) {
+            return .act(ActionMenu.item("\(play.id)_tap", "Tap the button “\(play.label)”.", .tap(elementID: play.id),
+                                        "tap “\(play.label)”", .tap(ElementMatch(play)), 100))
+        }
+        // A results list: the model picks among the few results that share the most words with the request.
+        let words = Set(query.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init))
+        let results = offered.filter { $0.role == .cell && !$0.label.isEmpty }
+        guard !results.isEmpty else { return nil }
+        let ranked = results.enumerated().sorted { a, b in
+            let (sa, sb) = (Self.overlap(a.element.label, words), Self.overlap(b.element.label, words))
+            return sa != sb ? sa > sb : a.offset < b.offset
+        }.prefix(4).map(\.element)
+        return .choose(ranked.map { cell in
+            ActionMenu.item("\(cell.id)_tap", "Open the result “\(cell.label)”.", .tap(elementID: cell.id),
+                            "tap “\(cell.label)”", .tap(ElementMatch(cell)), 100)
+        })
+    }
+
+    static func overlap(_ label: String, _ words: Set<String>) -> Int {
+        Set(label.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init)).intersection(words).count
+    }
+
+    /// A visible Pause button or "Now playing" text.
+    static func isPlaying(_ screen: ScreenSnapshot) -> Bool {
+        screen.elements.contains { element in
+            guard element.visible else { return false }
+            let label = element.label.lowercased()
+            return (element.role == .button && label == "pause") || label.hasPrefix("now playing")
+        }
+    }
+}

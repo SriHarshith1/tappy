@@ -92,3 +92,11 @@ let playlist = ScreenSnapshot(bundleID: "com.spotify.client", appName: "Spotify"
     ScreenElement(id: "e4", role: .button, label: "Shuffle"),
     ScreenElement(id: "e5", role: .button, label: "Buy Premium"),
 ])
+
+let nowPlaying = ScreenSnapshot(bundleID: "com.spotify.client", appName: "Spotify", elements: [
+    ScreenElement(id: "e3", role: .button, label: "Pause"),
+    ScreenElement(id: "e4", role: .staticText, label: "Now playing: Samajavaragamana"),
+])
+
+let spotifyHome = ScreenSnapshot(bundleID: "com.spotify.client", appName: "Spotify", elements: [])
+let settingsHome = ScreenSnapshot(bundleID: "com.apple.Preferences", appName: "Settings", elements: [])
