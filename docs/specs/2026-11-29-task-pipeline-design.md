@@ -194,6 +194,21 @@ other apps are not tested yet.
   "play telugu songs on spotify, then open settings".
 - Not yet: a scratchpad that carries results between parts ("copy this and add it to notes").
 
+## Revision: clarifying questions (2026-11-29)
+
+- **Clarifier** (`Pipeline/Clarification.swift`), code only, before each part:
+  - media request with no app named and no media app in front → "Which app should I use: Spotify, YouTube or Apple
+    Music?" Safe guess with no answer: YouTube for "watch", else Spotify.
+  - media request with nothing to play ("play on spotify", "play some music") → "What should I play?" No safe guess.
+  - The screen is read only when the words show a question may be needed.
+- **One question per request**, across all parts. A second missing detail uses its safe guess, or stops.
+- **No answer**: use the safe guess and say so in the result ("… (nobody answered, so I used Spotify)"), or stop with
+  the question when there is no safe guess. Nothing is tapped before a required answer.
+- **Asking** (`Asker`): Hands speaks the question and shows it in the app (`AgentStatus.pendingQuestion`). The user's
+  next command ("Hey Siri, ask Tappy …" or typed) is the answer, not a new task. It times out like a confirmation.
+- **Parser fix**: an app name after "on/in/using/with/via/open/launch" wins ("play some music on youtube" → YouTube).
+- Event `asking(question)`. Benchmark with simulated answers: Kev 0.8B **13/13**.
+
 ## Events
 
 New `AgentEvent` cases: `classified(String)`, `replaying(String)`, `fellBack(String)`, `retrying(Int)`. The app's event list shows them.

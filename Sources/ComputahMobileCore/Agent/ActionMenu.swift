@@ -23,15 +23,18 @@ public struct ParsedRequest: Sendable, Equatable {
         var pairs = raw.map { (word: Self.normalize($0), original: String($0)) }.filter { !$0.word.isEmpty }
         words = Set(pairs.map(\.word))
 
-        // The longest app name or alias that appears as consecutive words.
-        var best: (app: AppEntry, start: Int, length: Int)?
+        // The app name or alias that appears as consecutive words. A name after "on", "in", "using", "with", "via", "open"
+        // or "launch" wins ("play some music on youtube" → YouTube, not Apple Music); then the longer name.
+        let markers: Set<String> = ["on", "in", "using", "with", "via", "open", "launch"]
+        var best: (app: AppEntry, start: Int, length: Int, score: Int)?
         for app in catalog.apps {
             for name in [app.name] + app.aliases {
                 let target = name.split(whereSeparator: \.isWhitespace).map(Self.normalize)
                 guard !target.isEmpty, target.count <= pairs.count else { continue }
                 for start in 0...(pairs.count - target.count) where pairs[start..<start + target.count].map(\.word) == target {
-                    if best == nil || target.count > best!.length { best = (app, start, target.count) }
-                    break
+                    let marked = start > 0 && markers.contains(pairs[start - 1].word)
+                    let score = (marked ? 10 : 0) + target.count
+                    if best == nil || score > best!.score { best = (app, start, target.count, score) }
                 }
             }
         }

@@ -99,6 +99,12 @@ struct ContentView: View {
                         }
                     }
                 }
+                if let question = model.status.pendingQuestion {
+                    VStack(spacing: 4) {
+                        Text(question).font(.headline)
+                        Text("Type or say your answer below.").font(.caption).foregroundStyle(.secondary)
+                    }
+                }
                 List(Array(model.status.events.enumerated()), id: \.offset) { _, event in
                     Text(describe(event)).font(.callout.monospaced())
                 }
@@ -141,6 +147,7 @@ struct ContentView: View {
         case .fellBack(let s): "kev   · \(s)"
         case .retrying(let n): "retry · try \(n)"
         case .subgoal(let s): "part  · \(s)"
+        case .asking(let s): "ask   · \(s)"
         case .finished(let o): "end   · \(o.spoken)"
         }
     }

@@ -11,10 +11,14 @@ public struct TaskPipeline: AgentRunner {
     public let telemetry: any TelemetrySink
     public let installID: String
     public var maxAttempts: Int
+    /// Asks the user for a missing detail (one question per request).
+    public let asker: any Asker
 
     public init(loop: AgentLoop, classifier: TaskClassifier? = nil, store: (any RecipeStore)? = nil,
-                telemetry: any TelemetrySink = NoTelemetry(), installID: String = "", maxAttempts: Int = 3) {
+                telemetry: any TelemetrySink = NoTelemetry(), installID: String = "", maxAttempts: Int = 3,
+                asker: any Asker = NoAsker()) {
         self.loop = loop
+        self.asker = asker
         self.classifier = classifier ?? TaskClassifier(model: loop.model)
         self.store = store
         self.telemetry = telemetry
@@ -30,7 +34,10 @@ public struct TaskPipeline: AgentRunner {
             events(event)
         }
         var run = Run()
-        let outcome = await execute(command, run: &run, events: counted)
+        var outcome = await execute(command, run: &run, events: counted)
+        if case .completed(let summary) = outcome, !run.guesses.isEmpty {
+            outcome = .completed("\(summary) (nobody answered, so I used \(run.guesses.joined(separator: " and ")))")
+        }
         events(.finished(outcome))
         telemetry.record(TelemetryRecord(installID: installID, taskClass: run.taskClass, path: run.pathText, attempts: run.attempts,
                                          outcome: outcome, seconds: Date().timeIntervalSince(started), model: loop.model.name,
@@ -43,6 +50,10 @@ public struct TaskPipeline: AgentRunner {
         var paths: [String] = []
         var attempts = 0
         var steps: [RecipeStep] = []
+        /// One clarifying question per request, across all parts.
+        var asked = false
+        /// Answers Tappy guessed because nobody answered.
+        var guesses: [String] = []
         /// "kev", "cache", "cache+kev"; parts of a multi-part request are joined with " > ".
         var pathText: String { paths.isEmpty ? "kev" : paths.joined(separator: " > ") }
     }
@@ -69,7 +80,31 @@ public struct TaskPipeline: AgentRunner {
         return .completed("all \(parts.count) parts: “\(parts.joined(separator: "”, then “"))”")
     }
 
-    private func executePart(_ command: String, run: inout Run, events: @escaping @Sendable (AgentEvent) -> Void) async -> AgentOutcome {
+    private func executePart(_ request: String, run: inout Run, events: @escaping @Sendable (AgentEvent) -> Void) async -> AgentOutcome {
+        // A missing detail: ask once per request; with no answer use the safe guess, or stop when there is none.
+        var command = request
+        let screen = Clarifier.mightAsk(command, catalog: loop.catalog) ? (try? await loop.screen.snapshot()) ?? .home : nil
+        if let screen, let need = Clarifier.check(command, screen: screen, catalog: loop.catalog) {
+            if !run.asked {
+                run.asked = true
+                events(.asking(need.question))
+                if let answer = await asker.ask(need.question, choices: need.choices),
+                   !answer.trimmingCharacters(in: .whitespaces).isEmpty {
+                    command = need.fill(need.normalize(answer))
+                } else if let guess = need.fallback {
+                    command = need.fill(guess)
+                    run.guesses.append(guess)
+                    events(.verified("no answer, so I used \(guess)"))
+                } else {
+                    return Task.isCancelled ? .cancelled : .uncertain("\(need.question) Nobody answered, so I stopped.")
+                }
+            } else if let guess = need.fallback {
+                command = need.fill(guess)
+                run.guesses.append(guess)
+            } else {
+                return .uncertain("I need one more detail (\(need.question.lowercased())), and I ask only once per request.")
+            }
+        }
         var part = Run()
         defer {
             run.taskClass = max(run.taskClass, part.taskClass)

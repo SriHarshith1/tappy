@@ -339,6 +339,91 @@ func tempURL(_ name: String) -> URL {
     }
 }
 
+/// Answers clarifying questions from a script; records what was asked.
+final class ScriptedAsker: Asker, @unchecked Sendable {
+    private let lock = NSLock()
+    private var answers: [String?]
+    private var asked: [String] = []
+    var questions: [String] { lock.withLock { asked } }
+    init(_ answers: [String?]) { self.answers = answers }
+    func ask(_ question: String, choices: [String]) async -> String? {
+        lock.withLock {
+            asked.append(question)
+            return answers.isEmpty ? nil : answers.removeFirst()
+        }
+    }
+}
+
+@Suite struct ClarifyTests {
+    func check(_ text: String, on screen: ScreenSnapshot = .home) -> Clarification? {
+        Clarifier.check(text, screen: screen, catalog: .standard)
+    }
+
+    @Test func asksForTheAppWithASafeGuess() throws {
+        let need = try #require(check("play lofi beats"))
+        #expect(need.question == "Which app should I use: Spotify, YouTube or Apple Music?")
+        #expect(need.fallback == "Spotify")
+        #expect(need.fill(need.normalize("youtube please")) == "play lofi beats on YouTube")
+        #expect(check("watch cat videos")?.fallback == "YouTube")
+    }
+
+    @Test func asksWhatToPlayWithNoGuess() throws {
+        let need = try #require(check("play on spotify"))
+        #expect(need.question == "What should I play?")
+        #expect(need.fallback == nil, "no safe guess for what to play")
+        #expect(need.fill("arijit singh") == "play arijit singh on Spotify")
+        #expect(check("play some music on youtube")?.question == "What should I play?")
+    }
+
+    @Test func noQuestionWhenNothingIsMissing() {
+        #expect(check("play lofi beats on youtube") == nil)
+        #expect(check("play telugu songs", on: spotifyResults) == nil, "the media app in front counts")
+        #expect(check("open settings") == nil)
+    }
+
+    func pipeline(_ model: any ChoiceModel, _ screen: FakeScreen, asker: any Asker) -> TaskPipeline {
+        TaskPipeline(loop: AgentLoop(model: model, screen: screen), classifier: TaskClassifier(), asker: asker)
+    }
+
+    @Test func answerRewritesTheRequest() async {
+        let asker = ScriptedAsker(["YouTube"])
+        let screen = FakeScreen([.home, .home, .home])
+        _ = await pipeline(ScriptedModel([]), screen, asker: asker).run("play lofi beats")
+        #expect(asker.questions == ["Which app should I use: Spotify, YouTube or Apple Music?"])
+        #expect(screen.actions.first == .openURL(URL(string: "youtube://results?search_query=lofi%20beats")!))
+    }
+
+    @Test func noAnswerUsesTheGuessAndSaysSo() async {
+        let screen = FakeScreen([.home, .home, spotifyResults, spotifyResults, playlist, playlist, nowPlaying])
+        let outcome = await pipeline(ScriptedModel([["next": "e7_tap"]]), screen, asker: ScriptedAsker([nil])).run("play telugu songs")
+        #expect(outcome == .completed("tap “Play” (nobody answered, so I used Spotify)"))
+    }
+
+    @Test func noAnswerAndNoSafeGuessStops() async {
+        let screen = FakeScreen([.home])
+        let outcome = await pipeline(ScriptedModel([]), screen, asker: ScriptedAsker([nil])).run("play on spotify")
+        #expect(outcome == .uncertain("What should I play? Nobody answered, so I stopped."))
+        #expect(screen.actions.isEmpty)
+    }
+
+    @Test func theNextCommandAnswersThePendingQuestion() async throws {
+        let spoken = SpokenLog()
+        let screen = FakeScreen([.home])
+        let svc = AgentService(settings: ModelSettings(), speak: { spoken.add($0) }) { _, gate in
+            TaskPipeline(loop: AgentLoop(model: ScriptedModel([]), screen: screen, gate: gate), classifier: TaskClassifier(),
+                         maxAttempts: 1, asker: (gate as? any Asker) ?? NoAsker())
+        }
+        try await svc.run("play lofi beats")
+        for _ in 0..<200 where await svc.current().pendingQuestion == nil { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(await svc.current().pendingQuestion == "Which app should I use: Spotify, YouTube or Apple Music?")
+        #expect(spoken.items.first?.hasPrefix("Which app should I use") == true)
+        try await svc.run("YouTube")   // an answer, not a new task
+        await svc.wait()
+        #expect(screen.actions.first == .openURL(URL(string: "youtube://results?search_query=lofi%20beats")!))
+        #expect(await svc.current().command == "play lofi beats")
+    }
+}
+
 @Suite struct ReplayerTests {
     @Test func riskyStepStillAsks() async {
         let recipe = Recipe(template: "get premium", steps: [.tap(ElementMatch(role: .button, label: "Buy Premium"))], taskClass: .needsReview)

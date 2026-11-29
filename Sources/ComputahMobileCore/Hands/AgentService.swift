@@ -23,10 +23,13 @@ public struct AgentStatus: Sendable, Equatable, Codable {
     public var events: [AgentEvent]
     public var outcome: AgentOutcome?
     public var pendingConfirmation: String?
+    /// A clarifying question waiting for the user's next command.
+    public var pendingQuestion: String?
     public var settings: ModelSettings.Primary
 
     public init(command: String? = nil, running: Bool = false, events: [AgentEvent] = [], outcome: AgentOutcome? = nil,
-                pendingConfirmation: String? = nil, settings: ModelSettings.Primary = .kev) {
+                pendingConfirmation: String? = nil, pendingQuestion: String? = nil, settings: ModelSettings.Primary = .kev) {
+        self.pendingQuestion = pendingQuestion
         self.command = command
         self.running = running
         self.events = events
@@ -49,6 +52,8 @@ public actor AgentService {
     private var generation = 0
     private var pending: CheckedContinuation<Bool, Never>?
     private var pendingGeneration = 0
+    private var question: CheckedContinuation<String?, Never>?
+    private var questionGeneration = 0
     private let log = EventLog()
 
     public init(settings: ModelSettings, confirmationTimeout: Duration = .seconds(45),
@@ -71,7 +76,12 @@ public actor AgentService {
         return snapshot
     }
 
+    /// Starts a task, or answers the pending clarifying question with these words.
     public func run(_ command: String) throws {
+        if question != nil {
+            resolveQuestion(command)
+            return
+        }
         cancel()
         generation += 1
         let mine = generation
@@ -88,6 +98,7 @@ public actor AgentService {
     public func cancel() {
         task?.cancel()
         resolve(false)
+        resolveQuestion(nil)
     }
 
     /// Answers the pending confirmation. Returns whether one was pending.
@@ -107,6 +118,7 @@ public actor AgentService {
         status.running = false
         status.outcome = outcome
         status.pendingConfirmation = nil
+        status.pendingQuestion = nil
         speak(outcome.spoken)
     }
 
@@ -133,15 +145,47 @@ public actor AgentService {
         if pendingGeneration == mine { resolve(false) }
     }
 
+    fileprivate func ask(_ text: String, choices: [String], generation mine: Int) async -> String? {
+        guard mine == generation, !Task.isCancelled else { return nil }
+        resolveQuestion(nil)
+        status.pendingQuestion = text
+        speak("\(text) Say, Hey Siri, ask Tappy, and then your answer.")
+        let timeout = confirmationTimeout
+        let timer = Task { [weak self] in
+            try? await Task.sleep(for: timeout)
+            await self?.expireQuestion(generation: mine)
+        }
+        let answer = await withCheckedContinuation { continuation in
+            question = continuation
+            questionGeneration = mine
+        }
+        timer.cancel()
+        if status.pendingQuestion == text { status.pendingQuestion = nil }
+        return mine == generation && !Task.isCancelled ? answer : nil
+    }
+
+    private func expireQuestion(generation mine: Int) {
+        if questionGeneration == mine { resolveQuestion(nil) }
+    }
+
+    private func resolveQuestion(_ answer: String?) {
+        question?.resume(returning: answer)
+        question = nil
+    }
+
     private func resolve(_ value: Bool) {
         pending?.resume(returning: value)
         pending = nil
     }
 
-    private struct Gate: ConfirmationGate {
+    /// Confirms risky steps and asks clarifying questions for one task generation.
+    private struct Gate: ConfirmationGate, Asker {
         let service: AgentService
         let generation: Int
         func confirm(_ summary: String) async -> Bool { await service.ask(summary, generation: generation) }
+        func ask(_ question: String, choices: [String]) async -> String? {
+            await service.ask(question, choices: choices, generation: generation)
+        }
     }
 }
 

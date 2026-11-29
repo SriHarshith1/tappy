@@ -25,7 +25,8 @@ final class HandsRunner: XCTestCase {
         let service = AgentService(settings: settings, speak: { speaker.say($0) }) { settings, gate in
             let loop = AgentLoop(model: try ModelFactory.make(settings), screen: driver, gate: gate,
                                  maxActionOptions: settings.primary == .jev ? 160 : 64)
-            return TaskPipeline(loop: loop, store: recipes, telemetry: queue, installID: installID)
+            return TaskPipeline(loop: loop, store: recipes, telemetry: queue, installID: installID,
+                                asker: (gate as? any Asker) ?? NoAsker())
         }
         // Upload is opt-in: only with a Supabase project URL and publishable key configured.
         if let project = env["COMPUTAH_SUPABASE_URL"].flatMap(URL.init(string:)),

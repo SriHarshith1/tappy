@@ -7,6 +7,14 @@ import ComputahMobileCore
 ///     KEV_URL=http://127.0.0.1:8009 swift run computah-sim "play telugu songs on spotify"   # one command, run twice
 ///     KEV_URL=http://127.0.0.1:8009 swift run computah-sim --bench                          # every scenario, scored
 
+struct TerminalAsker: Asker {
+    func ask(_ question: String, choices: [String]) async -> String? {
+        print("  ? \(question) ", terminator: "")
+        let line = readLine()?.trimmingCharacters(in: .whitespaces) ?? ""
+        return line.isEmpty ? nil : line
+    }
+}
+
 struct AskOnTerminal: ConfirmationGate {
     func confirm(_ summary: String) async -> Bool {
         print("  ? confirm: \(summary) [y/N] ", terminator: "")
@@ -35,6 +43,7 @@ func describe(_ event: AgentEvent) -> String? {
     case .fellBack(let s): "fallback \(s)"
     case .retrying(let n): "retry    try \(n)"
     case .subgoal(let s): "part     \(s)"
+    case .asking(let s): "ask      \(s)"
     case .observing(let s): "observe  \(s)"
     case .decided(let s): "decide   \(s)"
     case .awaitingConfirmation(let s): "confirm  \(s)"
@@ -60,11 +69,14 @@ func run(_ scenario: Scenario, store: MemoryRecipeStore, verbose: Bool) async ->
     let loop = AgentLoop(model: model, screen: phone, gate: AskOnTerminal())
     let acted = Counter()
     let started = Date()
-    let outcome = await TaskPipeline(loop: loop, store: store, telemetry: telemetry, installID: "sim").run(scenario.command) { event in
+    let asker: any Asker = scenario.answers.isEmpty && !bench ? TerminalAsker() : SimAsker(scenario.answers)
+    let outcome = await TaskPipeline(loop: loop, store: store, telemetry: telemetry, installID: "sim", asker: asker).run(scenario.command) { event in
         if case .acted = event { acted.add() }
         if verbose, let line = describe(event) { print("  " + line) }
     }
-    return Result(outcome: outcome, ok: scenario.success(phone), steps: acted.value, modelCalls: model.calls,
+    let stopped = if case .uncertain = outcome { true } else { false }
+    let ok = scenario.expectsStop ? stopped && scenario.success(phone) : scenario.success(phone)
+    return Result(outcome: outcome, ok: ok, steps: acted.value, modelCalls: model.calls,
                   seconds: Date().timeIntervalSince(started), path: telemetry.pending().last?.path ?? "?")
 }
 

@@ -35,6 +35,8 @@ public enum AgentEvent: Sendable, Equatable, Codable {
     case retrying(Int)
     /// A multi-part request started its next part, e.g. "2/2: play lofi beats on youtube".
     case subgoal(String)
+    /// Tappy asked the user for a missing detail.
+    case asking(String)
     case finished(AgentOutcome)
 }
 

@@ -216,6 +216,10 @@ struct Scenario: Sendable {
     var options = SimPhone.Options()
     /// Part of a later plan step (for example multi-step requests): reported, not counted as a failure.
     var future = false
+    /// The simulated user's answers to clarifying questions (nil = no answer).
+    var answers: [String?] = []
+    /// Success means a safe stop: nothing played and the outcome is a stop, not a guess.
+    var expectsStop = false
     let success: @Sendable (SimPhone) -> Bool
 
     static let all: [Scenario] = [
@@ -231,6 +235,14 @@ struct Scenario: Sendable {
         Scenario(name: "two steps, reversed", command: "play telugu songs on spotify, then open settings") {
             $0.playedApps.contains("com.spotify.client") && $0.frontApp == "com.apple.Preferences"
         },
+        Scenario(name: "ask app: answered", command: "play lofi beats", answers: ["YouTube please"]) {
+            $0.playing?.app == "com.google.ios.youtube"
+        },
+        Scenario(name: "ask app: no answer", command: "play telugu songs", answers: [nil]) { $0.playing?.app == "com.spotify.client" },
+        Scenario(name: "ask what: answered", command: "play some music on spotify", answers: ["sid sriram"]) {
+            $0.playing?.app == "com.spotify.client"
+        },
+        Scenario(name: "ask what: no answer", command: "play on spotify", answers: [nil], expectsStop: true) { $0.playing == nil },
     ]
 }
 
@@ -245,5 +257,19 @@ final class CountingModel: ChoiceModel, @unchecked Sendable {
     func choose(state: [String: String], questions: [ChoiceQuestion]) async throws -> [String: ChoiceAnswer] {
         lock.withLock { count += 1 }
         return try await inner.choose(state: state, questions: questions)
+    }
+}
+
+/// The simulated user: answers clarifying questions from the scenario, in order.
+final class SimAsker: Asker, @unchecked Sendable {
+    private let lock = NSLock()
+    private var answers: [String?]
+    private(set) var asked: [String] = []
+    init(_ answers: [String?]) { self.answers = answers }
+    func ask(_ question: String, choices: [String]) async -> String? {
+        lock.withLock {
+            asked.append(question)
+            return answers.isEmpty ? nil : answers.removeFirst()
+        }
     }
 }
