@@ -518,6 +518,90 @@ final class ScriptedAsker: Asker, @unchecked Sendable {
     }
 }
 
+/// Returns plans from a script; records the goals and contexts it was given.
+final class ScriptedPlanner: Planner, @unchecked Sendable {
+    let name = "scripted-planner"
+    private let lock = NSLock()
+    private var plans: [Plan?]
+    private var seen: [PlanContext] = []
+    var contexts: [PlanContext] { lock.withLock { seen } }
+    init(_ plans: [Plan?]) { self.plans = plans }
+    func plan(goal: String, context: PlanContext) async throws -> Plan {
+        try lock.withLock {
+            seen.append(context)
+            guard !plans.isEmpty, let next = plans.removeFirst() else { throw ChoiceModelError.unavailable("planner down") }
+            return next
+        }
+    }
+}
+
+@Suite struct PlannerTests {
+    func routes(_ text: String, on screen: ScreenSnapshot = .home) -> Bool {
+        PlanRouter.shouldPlan(text, screen: screen, playbooks: Playbooks.standard, catalog: .standard)
+    }
+
+    @Test func plannerOnlyForOpenEndedRequests() {
+        #expect(!routes("play telugu songs on spotify"), "a playbook owns it: stay fast")
+        #expect(!routes("open settings"))
+        #expect(!routes("play lofi beats"), "a clarifying question settles it")
+        #expect(routes("find something relaxing for me to study with"))
+        #expect(routes("plan my trip from bangalore to mumbai"))
+    }
+
+    func pipeline(_ planner: ScriptedPlanner, _ model: any ChoiceModel, _ screen: FakeScreen) -> TaskPipeline {
+        TaskPipeline(loop: AgentLoop(model: model, screen: screen), classifier: TaskClassifier(), maxAttempts: 1, planner: planner)
+    }
+
+    @Test func runsThePlanStepByStep() async {
+        let planner = ScriptedPlanner([Plan(steps: ["open settings", "play telugu songs on spotify"])])
+        let screen = FakeScreen([.home, .home, settingsHome, settingsHome, spotifyResults, spotifyResults, playlist, playlist, nowPlaying])
+        let events = EventBox()
+        let outcome = await pipeline(planner, ScriptedModel([["next": "e7_tap"]]), screen).run("find something fun to do") { events.add($0) }
+        #expect(outcome == .completed("all 2 steps of the plan: “open settings”, then “play telugu songs on spotify”"))
+        #expect(events.events.contains(.planned("open settings → play telugu songs on spotify")))
+        #expect(planner.contexts.first?.apps.contains("Spotify") == true)
+    }
+
+    @Test func aFailedStepGetsANewPlanWithTheReason() async {
+        let stuck = ScreenSnapshot(bundleID: "com.spotify.client", appName: "Spotify", elements: [])
+        let planner = ScriptedPlanner([Plan(steps: ["play telugu songs on spotify"]), Plan(steps: ["open spotify"])])
+        let screen = FakeScreen([.home, .home, stuck])   // Spotify opens but stays empty
+        let outcome = await pipeline(planner, ScriptedModel([]), screen).run("find something fun to do")
+        #expect(planner.contexts.count == 2)
+        #expect(planner.contexts[1].failed?.step == "play telugu songs on spotify")
+        #expect(planner.contexts[1].failed?.reason.isEmpty == false)
+        #expect(outcome == .completed("all 1 steps of the plan: “open spotify”"))
+    }
+
+    @Test func confirmStepStopsBeforeAnythingRisky() async {
+        let planner = ScriptedPlanner([Plan(steps: ["open settings", "ask the user to confirm booking the 6 pm train"])])
+        let screen = FakeScreen([.home, .home, settingsHome])
+        let outcome = await pipeline(planner, ScriptedModel([]), screen).run("plan my trip to mumbai")
+        #expect(outcome == .completed("I did “open settings”. Waiting for you: confirm booking the 6 pm train"))
+    }
+
+    @Test func plannerDownFallsBackToADirectRun() async {
+        let events = EventBox()
+        let screen = FakeScreen([.home, .home])
+        _ = await pipeline(ScriptedPlanner([nil]), ScriptedModel([]), screen).run("find something fun to do") { events.add($0) }
+        #expect(events.events.contains(.verified("planner unavailable, running the request directly")))
+    }
+
+    @Test func parsesPlansFromNoisyReplies() throws {
+        let noisy = "<think>user wants music</think>\n```json\n{\"steps\": [\"open spotify\", \" play lofi on spotify \", \"\"]}\n```"
+        #expect(try ChatPlanner.parse(noisy, maxSteps: 6) == Plan(steps: ["open spotify", "play lofi on spotify"]))
+        #expect(throws: ChoiceModelError.self) { try ChatPlanner.parse("I cannot help", maxSteps: 6) }
+    }
+
+    @Test func replanPromptCarriesTheFailure() {
+        let planner = ChatPlanner(baseURL: URL(string: "http://127.0.0.1:8011")!, model: "qwen")
+        let messages = planner.prompt(goal: "g", context: PlanContext(apps: ["Spotify"], done: ["open spotify"],
+                                                                      failed: ("play x on spotify", "stuck"), screen: "Spotify"))
+        #expect(messages[0]["content"]?.contains("Use only these apps: Spotify.") == true)
+        #expect(messages[1]["content"]?.contains("This step failed: “play x on spotify” (stuck).") == true)
+    }
+}
+
 @Suite struct ReplayerTests {
     @Test func riskyStepStillAsks() async {
         let recipe = Recipe(template: "get premium", steps: [.tap(ElementMatch(role: .button, label: "Buy Premium"))], taskClass: .needsReview)

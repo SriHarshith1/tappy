@@ -13,12 +13,17 @@ public struct TaskPipeline: AgentRunner {
     public var maxAttempts: Int
     /// Asks the user for a missing detail (one question per request).
     public let asker: any Asker
+    /// Plans open-ended requests (a local generative 4B). nil: every request runs directly.
+    public let planner: (any Planner)?
+    public var maxReplans: Int
 
     public init(loop: AgentLoop, classifier: TaskClassifier? = nil, store: (any RecipeStore)? = nil,
                 telemetry: any TelemetrySink = NoTelemetry(), installID: String = "", maxAttempts: Int = 3,
-                asker: any Asker = NoAsker()) {
+                asker: any Asker = NoAsker(), planner: (any Planner)? = nil, maxReplans: Int = 2) {
         self.loop = loop
         self.asker = asker
+        self.planner = planner
+        self.maxReplans = maxReplans
         self.classifier = classifier ?? TaskClassifier(model: loop.model)
         self.store = store
         self.telemetry = telemetry
@@ -62,6 +67,12 @@ public struct TaskPipeline: AgentRunner {
     /// outcome says what was done and where it stopped, so a multi-part request never reports a false "Done".
     private func execute(_ command: String, run: inout Run, events: @escaping @Sendable (AgentEvent) -> Void) async -> AgentOutcome {
         let parts = Subgoals.carryApp(Subgoals.split(command), catalog: loop.catalog)
+        if parts.count == 1, let planner {
+            let screen = (try? await loop.screen.snapshot()) ?? .home
+            if PlanRouter.shouldPlan(command, screen: screen, playbooks: loop.playbooks, catalog: loop.catalog) {
+                return await executePlan(command, planner: planner, screen: screen, run: &run, events: events)
+            }
+        }
         guard parts.count > 1 else { return await executePart(command, run: &run, events: events) }
         var finished: [String] = []
         for (index, part) in parts.enumerated() {
@@ -78,6 +89,47 @@ public struct TaskPipeline: AgentRunner {
             }
         }
         return .completed("all \(parts.count) parts: “\(parts.joined(separator: "”, then “"))”")
+    }
+
+    /// Planner writes Tappy commands; each runs through the normal flow; a failed step gets a new plan (max `maxReplans`).
+    /// A step "ask the user to confirm …" ends the run before anything risky. A planner that fails falls back to a direct run.
+    private func executePlan(_ goal: String, planner: any Planner, screen: ScreenSnapshot, run: inout Run,
+                             events: @escaping @Sendable (AgentEvent) -> Void) async -> AgentOutcome {
+        let apps = loop.catalog.apps.map(\.name)
+        guard let first = try? await planner.plan(goal: goal, context: PlanContext(apps: apps, screen: screen.appName)) else {
+            events(.verified("planner unavailable, running the request directly"))
+            return await executePart(goal, run: &run, events: events)
+        }
+        events(.planned(first.steps.joined(separator: " → ")))
+        var queue = Subgoals.carryApp(first.steps, catalog: loop.catalog)
+        var done: [String] = []
+        var replans = 0
+        func summary() -> String { done.isEmpty ? "" : "I did “\(done.joined(separator: "”, “"))”. " }
+        while !queue.isEmpty {
+            let step = queue.removeFirst()
+            if step.lowercased().hasPrefix("ask the user") {
+                return .completed("\(summary())Waiting for you: \(step.dropFirst("ask the user to ".count))")
+            }
+            events(.subgoal("\(done.count + 1): \(step)"))
+            let outcome = await executePart(step, run: &run, events: events)
+            switch outcome {
+            case .completed:
+                done.append(step)
+            case .uncertain(let reason):
+                guard replans < maxReplans else { return .uncertain("\(summary())I stopped at “\(step)”. \(reason)") }
+                replans += 1
+                let now = (try? await loop.screen.snapshot())?.appName ?? ""
+                let context = PlanContext(apps: apps, done: done, failed: (step, reason), screen: now)
+                guard let next = try? await planner.plan(goal: goal, context: context) else {
+                    return .uncertain("\(summary())I stopped at “\(step)”. \(reason)")
+                }
+                events(.planned("new plan: " + next.steps.joined(separator: " → ")))
+                queue = Subgoals.carryApp(next.steps, catalog: loop.catalog)
+            case .declined, .cancelled, .failed:
+                return outcome
+            }
+        }
+        return .completed("all \(done.count) steps of the plan: “\(done.joined(separator: "”, then “"))”")
     }
 
     private func executePart(_ request: String, run: inout Run, events: @escaping @Sendable (AgentEvent) -> Void) async -> AgentOutcome {

@@ -148,6 +148,7 @@ struct ContentView: View {
         case .retrying(let n): "retry · try \(n)"
         case .subgoal(let s): "part  · \(s)"
         case .asking(let s): "ask   · \(s)"
+        case .planned(let s): "plan  · \(s)"
         case .finished(let o): "end   · \(o.spoken)"
         }
     }

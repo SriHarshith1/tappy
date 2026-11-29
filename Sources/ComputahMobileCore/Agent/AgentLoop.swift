@@ -37,6 +37,8 @@ public enum AgentEvent: Sendable, Equatable, Codable {
     case subgoal(String)
     /// Tappy asked the user for a missing detail.
     case asking(String)
+    /// The planner wrote (or rewrote) a plan: steps joined with " → ".
+    case planned(String)
     case finished(AgentOutcome)
 }
 

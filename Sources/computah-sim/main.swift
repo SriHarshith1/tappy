@@ -44,6 +44,7 @@ func describe(_ event: AgentEvent) -> String? {
     case .retrying(let n): "retry    try \(n)"
     case .subgoal(let s): "part     \(s)"
     case .asking(let s): "ask      \(s)"
+    case .planned(let s): "plan     \(s)"
     case .observing(let s): "observe  \(s)"
     case .decided(let s): "decide   \(s)"
     case .awaitingConfirmation(let s): "confirm  \(s)"
