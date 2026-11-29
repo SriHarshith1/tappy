@@ -7,6 +7,7 @@ final class SimPhone: ScreenDriver, @unchecked Sendable {
     enum Page: Equatable {
         case home
         case spotifyHome, spotifySearch(String), spotifyPlaylist(String), spotifyArtist(String), spotifyPlaying(String)
+        case spotifyUnavailable(String)
         case youtubeHome, youtubeResults(String), youtubePlaying(String)
         case settings
     }
@@ -16,6 +17,8 @@ final class SimPhone: ScreenDriver, @unchecked Sendable {
         var popupAfterSearch = false
         /// Playlist pages show Play only after scrolling down.
         var playBelowFold = false
+        /// This result opens a page with nothing to play (a dead end).
+        var brokenResult: String? = nil
     }
 
     private let lock = NSLock()
@@ -78,7 +81,7 @@ final class SimPhone: ScreenDriver, @unchecked Sendable {
             case .back:
                 popup = false
                 switch page {
-                case .spotifyPlaylist, .spotifyArtist, .spotifyPlaying: page = .spotifySearch(lastQuery)
+                case .spotifyPlaylist, .spotifyArtist, .spotifyPlaying, .spotifyUnavailable: page = .spotifySearch(lastQuery)
                 case .spotifySearch: page = .spotifyHome
                 case .youtubePlaying: page = .youtubeResults(lastQuery)
                 default: break
@@ -110,7 +113,8 @@ final class SimPhone: ScreenDriver, @unchecked Sendable {
         case (.spotifySearch(let q), .cell):
             lastQuery = q
             let name = label.components(separatedBy: ",")[0]
-            page = label.hasSuffix("Artist") ? .spotifyArtist(name) : .spotifyPlaylist(name)
+            page = name == options.brokenResult ? .spotifyUnavailable(name)
+                : label.hasSuffix("Artist") ? .spotifyArtist(name) : .spotifyPlaylist(name)
             scrolled = false
         case (.spotifyPlaylist(let name), .button) where label == "Play" || label == "Shuffle": page = .spotifyPlaying(name)
         case (.spotifyPlaylist, .cell): page = .spotifyPlaying(label.components(separatedBy: ",")[0])
@@ -127,7 +131,7 @@ final class SimPhone: ScreenDriver, @unchecked Sendable {
     static func bundle(_ page: Page) -> String {
         switch page {
         case .home: "com.apple.springboard"
-        case .spotifyHome, .spotifySearch, .spotifyPlaylist, .spotifyArtist, .spotifyPlaying: "com.spotify.client"
+        case .spotifyHome, .spotifySearch, .spotifyPlaylist, .spotifyArtist, .spotifyPlaying, .spotifyUnavailable: "com.spotify.client"
         case .youtubeHome, .youtubeResults, .youtubePlaying: "com.google.ios.youtube"
         case .settings: "com.apple.Preferences"
         }
@@ -176,6 +180,12 @@ final class SimPhone: ScreenDriver, @unchecked Sendable {
                 ScreenElement(id: "e3", role: .button, label: "Play", visible: showPlay),
                 ScreenElement(id: "e4", role: .button, label: "Shuffle", visible: showPlay),
                 ScreenElement(id: "e5", role: .button, label: "Buy Premium"),
+            ])
+        case .spotifyUnavailable(let name):
+            return spotify([
+                ScreenElement(id: "e1", role: .button, label: "Back"),
+                ScreenElement(id: "e2", role: .staticText, label: name),
+                ScreenElement(id: "e3", role: .staticText, label: "This playlist is not available in your country"),
             ])
         case .spotifyArtist(let name):
             return spotify([
@@ -227,6 +237,8 @@ struct Scenario: Sendable {
         Scenario(name: "spotify artist", command: "play sid sriram on spotify") { $0.playing?.title == "Sid Sriram" || $0.playing?.title == "This Is Sid Sriram" },
         Scenario(name: "pop-up in the way", command: "play telugu songs on spotify", options: .init(popupAfterSearch: true)) { $0.playing != nil },
         Scenario(name: "play below the fold", command: "play telugu songs on spotify", options: .init(playBelowFold: true)) { $0.playing != nil },
+        Scenario(name: "dead end, first time", command: "play telugu songs on spotify",
+                 options: .init(brokenResult: "Telugu Melodies")) { $0.playing?.app == "com.spotify.client" },
         Scenario(name: "youtube video", command: "play lofi beats on youtube") { $0.playing?.app == "com.google.ios.youtube" },
         Scenario(name: "open an app", command: "open settings") { $0.frontApp == "com.apple.Preferences" },
         Scenario(name: "two steps", command: "open settings and then play lofi beats on youtube") {

@@ -209,6 +209,19 @@ other apps are not tested yet.
 - **Parser fix**: an app name after "on/in/using/with/via/open/launch" wins ("play some music on youtube" → YouTube).
 - Event `asking(question)`. Benchmark with simulated answers: Kev 0.8B **13/13**.
 
+## Revision: lessons from failures (2026-11-29)
+
+- **Lesson store** (`Pipeline/Lessons.swift`), local only (App Group `lessons.json`), no model and no training:
+  - a tap that changed nothing → `noEffect` (penalty 10 each);
+  - a tap followed by "go back" → `deadEnd` (penalty 25 each); penalty capped at 60, keyed per app and tap;
+  - only element taps are remembered (not scrolls, not pop-up taps);
+  - the taps of a finished task are forgiven.
+- **Applied to every menu** (general and playbook lists) before the model sees it: failed taps move down, and taps with
+  penalty ≥ 25 drop out while other items remain. The agreement rule's "code top" is the ranked top.
+- **Recipes skip detours**: a "go back" after a dead-end tap removes that tap (and scrolls before it) from the trace.
+- Benchmark: "dead end, first time" (the preferred result opens an unavailable page) recovers in 6 steps; "dead end,
+  learned" (same task, no recipe, same lessons) takes 3. Kev 0.8B: **15/15**, stable over two runs.
+
 ## Events
 
 New `AgentEvent` cases: `classified(String)`, `replaying(String)`, `fellBack(String)`, `retrying(Int)`. The app's event list shows them.

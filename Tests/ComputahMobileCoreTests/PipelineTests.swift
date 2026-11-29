@@ -424,6 +424,53 @@ final class ScriptedAsker: Asker, @unchecked Sendable {
     }
 }
 
+@Suite struct LessonTests {
+    let melodies = "tap “Telugu Melodies, Playlist”"
+    let unavailable = ScreenSnapshot(bundleID: "com.spotify.client", appName: "Spotify", elements: [
+        ScreenElement(id: "e1", role: .button, label: "Back"),
+        ScreenElement(id: "e3", role: .staticText, label: "This playlist is not available in your country"),
+    ])
+
+    @Test func onlyTapsAreRememberedAndWorkingTapsAreForgiven() {
+        let lessons = MemoryLessonStore()
+        lessons.record(app: "com.spotify.client", summary: melodies, .deadEnd)
+        lessons.record(app: "com.spotify.client", summary: "scroll down", .noEffect)
+        lessons.record(app: "com.spotify.client", summary: "tap “Not now”", .noEffect)
+        #expect(lessons.penalty(app: "com.spotify.client", summary: melodies) == 25)
+        #expect(lessons.penalty(app: "com.google.ios.youtube", summary: melodies) == 0, "lessons are per app")
+        #expect(lessons.count == 1, "scrolls and pop-up taps are not lessons")
+        lessons.forgive(app: "com.spotify.client", summary: melodies)
+        #expect(lessons.penalty(app: "com.spotify.client", summary: melodies) == 0)
+    }
+
+    @Test func badTapsDropOutOfMenusWhileOthersRemain() {
+        let lessons = MemoryLessonStore()
+        lessons.record(app: "a", summary: "tap “B”", .deadEnd)
+        lessons.record(app: "a", summary: "tap “C”", .noEffect)
+        let item = { (id: String) in ActionMenu.item(id, id, .tap(elementID: id), "tap “\(id)”", .tap(ElementMatch(role: .cell, label: id)), 1) }
+        #expect([item("B"), item("C"), item("D")].ranked(by: lessons, app: "a").map(\.id) == ["D", "C"])
+        #expect([item("B")].ranked(by: lessons, app: "a").map(\.id) == ["B"], "with no other choice the item stays")
+    }
+
+    @Test func deadEndIsLearnedAndKeptOutOfTheRecipe() async {
+        let lessons = MemoryLessonStore()
+        let model = ScriptedModel([["next": "e9_tap"], ["next": "e7_tap"]])
+        let screen = FakeScreen([.home, spotifyResults, spotifyResults, unavailable, unavailable, unavailable, unavailable,
+                                 spotifyResults, spotifyResults, playlist, playlist, nowPlaying])
+        let (outcome, trace, _) = await AgentLoop(model: model, screen: screen, lessons: lessons).runTraced("play telugu songs on spotify")
+        #expect(outcome == .completed("tap “Play”"))
+        #expect(lessons.penalty(app: "com.spotify.client", summary: melodies) == 25)
+        #expect(trace == [.openLink(id: "spotify_search", value: .literal("telugu songs")), .tap(topHits), .tap(playButton)],
+                "no detour in the recipe")
+    }
+
+    @Test func fileStoreKeepsLessons() {
+        let url = tempURL("lessons.json")
+        FileLessonStore(url: url).record(app: "a", summary: "tap “B”", .deadEnd)
+        #expect(FileLessonStore(url: url).penalty(app: "a", summary: "tap “B”") == 25)
+    }
+}
+
 @Suite struct ReplayerTests {
     @Test func riskyStepStillAsks() async {
         let recipe = Recipe(template: "get premium", steps: [.tap(ElementMatch(role: .button, label: "Buy Premium"))], taskClass: .needsReview)

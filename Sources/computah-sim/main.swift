@@ -62,11 +62,11 @@ struct Result {
     let path: String
 }
 
-func run(_ scenario: Scenario, store: MemoryRecipeStore, verbose: Bool) async -> Result {
+func run(_ scenario: Scenario, store: MemoryRecipeStore?, lessons: MemoryLessonStore = MemoryLessonStore(), verbose: Bool) async -> Result {
     let phone = SimPhone(scenario.options)
     let model = CountingModel(client)
     let telemetry = TelemetryQueue(url: FileManager.default.temporaryDirectory.appending(path: "tappy-sim-\(UUID().uuidString).jsonl"))
-    let loop = AgentLoop(model: model, screen: phone, gate: AskOnTerminal())
+    let loop = AgentLoop(model: model, screen: phone, gate: AskOnTerminal(), lessons: lessons)
     let acted = Counter()
     let started = Date()
     let asker: any Asker = scenario.answers.isEmpty && !bench ? TerminalAsker() : SimAsker(scenario.answers)
@@ -87,6 +87,12 @@ final class Counter: @unchecked Sendable {
     func add() { lock.withLock { n += 1 } }
 }
 
+func report(_ name: String, _ r: Result, ok: Bool) {
+    print(name.padding(toLength: 22, withPad: " ", startingAt: 0), ok ? "PASS " : "FAIL ", " ",
+          String(r.steps).padding(toLength: 4, withPad: " ", startingAt: 0), String(r.modelCalls).padding(toLength: 5, withPad: " ", startingAt: 0),
+          String(format: "%4.1fs", r.seconds), " ", r.path.padding(toLength: 10, withPad: " ", startingAt: 0), String(r.outcome.spoken.prefix(60)))
+}
+
 if bench {
     print("model: \(client.name)")
     print(String(repeating: "-", count: 96))
@@ -105,9 +111,15 @@ if bench {
     _ = await run(Scenario.all[0], store: store, verbose: false)
     let replay = await run(Scenario.all[0], store: store, verbose: false)
     counted += 1; if replay.ok && replay.modelCalls <= 1 { passed += 1 }
-    print("recipe replay".padding(toLength: 22, withPad: " ", startingAt: 0), replay.ok && replay.modelCalls <= 1 ? "PASS " : "FAIL ", " ",
-          String(replay.steps).padding(toLength: 4, withPad: " ", startingAt: 0), String(replay.modelCalls).padding(toLength: 5, withPad: " ", startingAt: 0),
-          String(format: "%4.1fs", replay.seconds), " ", replay.path.padding(toLength: 10, withPad: " ", startingAt: 0), String(replay.outcome.spoken.prefix(60)))
+    report("recipe replay", replay, ok: replay.ok && replay.modelCalls <= 1)
+    // Lessons: the dead end again with no recipe, but with what the first run learned. It should skip the broken result.
+    let deadEnd = Scenario.all.first { $0.name == "dead end, first time" }!
+    let lessons = MemoryLessonStore()
+    let first = await run(deadEnd, store: nil, lessons: lessons, verbose: false)
+    let learned = await run(deadEnd, store: nil, lessons: lessons, verbose: false)
+    counted += 1; if learned.ok && learned.steps < first.steps { passed += 1 }
+    report("dead end, learned", learned, ok: learned.ok && learned.steps < first.steps)
+    print("  (dead end: \(first.steps) steps the first time, \(learned.steps) after learning)")
     print(String(repeating: "-", count: 96))
     print("score: \(passed)/\(counted) (scenarios marked \"later\" are for a later plan step)")
     exit(passed == counted ? 0 : 1)

@@ -59,10 +59,14 @@ public struct AgentLoop: AgentRunner {
     public var maxMenuItems: Int
     /// Known paths for common tasks, asked before the general menu.
     public var playbooks: [any Playbook]
+    /// Taps that failed before (dead ends, no effect), per app. They rank lower or drop out of menus.
+    public let lessons: (any LessonStore)?
 
     public init(model: any ChoiceModel, screen: any ScreenDriver, catalog: Catalog = .standard,
                 gate: any ConfirmationGate = AlwaysDeny(), maxSteps: Int = 15, maxNoEffect: Int = 2,
-                maxActionOptions: Int = 160, maxMenuItems: Int = 5, playbooks: [any Playbook] = Playbooks.standard) {
+                maxActionOptions: Int = 160, maxMenuItems: Int = 5, playbooks: [any Playbook] = Playbooks.standard,
+                lessons: (any LessonStore)? = nil) {
+        self.lessons = lessons
         self.model = model
         self.screen = screen
         self.catalog = catalog
@@ -96,6 +100,7 @@ public struct AgentLoop: AgentRunner {
         let source = SourceTokens(command)
         guard !source.tokens.isEmpty else { return .uncertain("The request was empty.") }
         var noEffect = 0
+        var tapped: [(app: String, summary: String)] = []   // taps that worked in this run, for lessons
         do {
             for _ in 0..<maxSteps {
                 try Task.checkCancellation()
@@ -133,18 +138,30 @@ public struct AgentLoop: AgentRunner {
                 } else if verdict == "progress" && after == before {
                     verdict = "no_effect"
                 }
+                let isElementStep = switch action { case .tap, .type, .submit: true; default: false }
                 switch verdict {
                 case "complete":
                     events(.verified("complete"))
                     if !Recovery.isDismiss(summary) { trace.append(recorded) }
+                    if isElementStep { tapped.append((before.bundleID, summary)) }
+                    for t in tapped { lessons?.forgive(app: t.app, summary: t.summary) }   // they worked: forget old failures
                     return .completed(summary)
                 case "progress":
                     events(.verified("progress"))
                     noEffect = 0
-                    if !Recovery.isDismiss(summary) { trace.append(recorded) }   // pop-ups are temporary: not in recipes
                     progress.append(summary)
+                    if action == .back, let deadEnd = tapped.popLast() {
+                        // Going back after a tap: that tap was a dead end. Remember it, and keep the detour out of the recipe.
+                        lessons?.record(app: deadEnd.app, summary: deadEnd.summary, .deadEnd)
+                        while case .swipe = trace.last { trace.removeLast() }
+                        if let last = trace.last, case .tap = last { trace.removeLast() }
+                        continue
+                    }
+                    if isElementStep { tapped.append((before.bundleID, summary)) }
+                    if !Recovery.isDismiss(summary) { trace.append(recorded) }   // pop-ups are temporary: not in recipes
                 default:
                     events(.verified("no effect"))
+                    lessons?.record(app: before.bundleID, summary: summary, .noEffect)
                     noEffect += 1
                     // Uncertain input is never repeated blind; after repeated no-effect steps, stop.
                     if noEffect >= maxNoEffect { return .uncertain("Nothing changed after I tried to \(summary).") }
@@ -205,7 +222,8 @@ public struct AgentLoop: AgentRunner {
     }
 
     /// One question: which of these items. `narrowed`: a playbook already kept only code-approved candidates.
-    func pick(from items: [MenuItem], narrowed: Bool, source: SourceTokens, screen: ScreenSnapshot, progress: [String]) async throws -> Step {
+    func pick(from menu: [MenuItem], narrowed: Bool, source: SourceTokens, screen: ScreenSnapshot, progress: [String]) async throws -> Step {
+        let items = menu.ranked(by: lessons, app: screen.bundleID)   // failed taps move down or drop out
         guard !items.isEmpty else { return .abstain("Nothing on this screen fits the request.") }
         let question = ChoiceQuestion(key: "next", instructions: "Choose the one next step that moves the request forward on this screen.",
                                       options: items.map { ChoiceOption($0.id, $0.text) })

@@ -20,11 +20,12 @@ final class HandsRunner: XCTestCase {
         // Recipes, the telemetry queue and the install ID live in the App Group container next to the token.
         let container = Pairing.container
         let recipes = FileRecipeStore(url: container.appending(path: "recipes.json"))
+        let lessons = FileLessonStore(url: container.appending(path: "lessons.json"))
         let queue = TelemetryQueue(url: container.appending(path: "telemetry.jsonl"))
         let installID = InstallID.load(at: container.appending(path: "install-id"))
         let service = AgentService(settings: settings, speak: { speaker.say($0) }) { settings, gate in
             let loop = AgentLoop(model: try ModelFactory.make(settings), screen: driver, gate: gate,
-                                 maxActionOptions: settings.primary == .jev ? 160 : 64)
+                                 maxActionOptions: settings.primary == .jev ? 160 : 64, lessons: lessons)
             return TaskPipeline(loop: loop, store: recipes, telemetry: queue, installID: installID,
                                 asker: (gate as? any Asker) ?? NoAsker())
         }
