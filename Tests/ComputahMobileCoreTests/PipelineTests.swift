@@ -300,6 +300,45 @@ func tempURL(_ name: String) -> URL {
     }
 }
 
+@Suite struct SubgoalTests {
+    @Test func splitsAtActionVerbsOnly() {
+        #expect(Subgoals.split("open settings and then play lofi beats on youtube") == ["open settings", "play lofi beats on youtube"])
+        #expect(Subgoals.split("open my notes, add milk and eggs") == ["open my notes", "add milk and eggs"])
+        #expect(Subgoals.split("play telugu songs on spotify then open settings") == ["play telugu songs on spotify", "open settings"])
+        #expect(Subgoals.split("play rock and roll on spotify") == ["play rock and roll on spotify"])
+        #expect(Subgoals.split("search for salt and pepper chicken") == ["search for salt and pepper chicken"])
+        #expect(Subgoals.split("play and shuffle") == ["play and shuffle"], "a part needs at least two words")
+    }
+
+    func pipeline(_ model: any ChoiceModel, _ screen: FakeScreen, store: MemoryRecipeStore, telemetry: MemoryTelemetry) -> TaskPipeline {
+        TaskPipeline(loop: AgentLoop(model: model, screen: screen, gate: Gate(answer: true)), classifier: TaskClassifier(),
+                     store: store, telemetry: telemetry, installID: "test")
+    }
+
+    @Test func runsEachPartInOrderAndSavesARecipePerPart() async {
+        let model = ScriptedModel([["next": "e7_tap"]])
+        let store = MemoryRecipeStore(), telemetry = MemoryTelemetry(), events = EventBox()
+        let screen = FakeScreen([.home, settingsHome, settingsHome, spotifyResults, spotifyResults, playlist, playlist, nowPlaying])
+        let outcome = await pipeline(model, screen, store: store, telemetry: telemetry)
+            .run("open settings and then play telugu songs on spotify") { events.add($0) }
+        #expect(outcome == .completed("all 2 parts: “open settings”, then “play telugu songs on spotify”"))
+        #expect(screen.actions.first == .openApp(bundleID: "com.apple.Preferences"))
+        #expect(screen.actions.last == .tap(elementID: "e3"))
+        #expect(Set(store.recipes.map(\.template)) == ["open settings", "play {s0} on spotify"])
+        #expect(events.events.filter { if case .subgoal = $0 { true } else { false } }.count == 2)
+        #expect(telemetry.records.first?.path == "kev > kev")
+    }
+
+    @Test func aStuckPartSaysWhatWasDoneAndWhereItStopped() async {
+        let stuck = ScreenSnapshot(bundleID: "com.spotify.client", appName: "Spotify", elements: [])
+        let screen = FakeScreen([.home, settingsHome, settingsHome, stuck])
+        let outcome = await pipeline(ScriptedModel([]), screen, store: MemoryRecipeStore(), telemetry: MemoryTelemetry())
+            .run("open settings and then play telugu songs on spotify")
+        guard case .uncertain(let message) = outcome else { Issue.record("expected a stop, got \(outcome)"); return }
+        #expect(message.hasPrefix("I did “open settings”, but I stopped at “play telugu songs on spotify”."))
+    }
+}
+
 @Suite struct ReplayerTests {
     @Test func riskyStepStillAsks() async {
         let recipe = Recipe(template: "get premium", steps: [.tap(ElementMatch(role: .button, label: "Buy Premium"))], taskClass: .needsReview)

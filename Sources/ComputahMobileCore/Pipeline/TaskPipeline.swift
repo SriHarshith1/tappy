@@ -32,20 +32,55 @@ public struct TaskPipeline: AgentRunner {
         var run = Run()
         let outcome = await execute(command, run: &run, events: counted)
         events(.finished(outcome))
-        telemetry.record(TelemetryRecord(installID: installID, taskClass: run.taskClass, path: run.path, attempts: run.attempts,
+        telemetry.record(TelemetryRecord(installID: installID, taskClass: run.taskClass, path: run.pathText, attempts: run.attempts,
                                          outcome: outcome, seconds: Date().timeIntervalSince(started), model: loop.model.name,
                                          confirmations: confirmations.value, steps: run.steps))
         return outcome
     }
 
     struct Run {
-        var taskClass = TaskClass.safe
-        var path = "kev"
+        var taskClass = TaskClass.oneOff
+        var paths: [String] = []
         var attempts = 0
         var steps: [RecipeStep] = []
+        /// "kev", "cache", "cache+kev"; parts of a multi-part request are joined with " > ".
+        var pathText: String { paths.isEmpty ? "kev" : paths.joined(separator: " > ") }
     }
 
+    /// One part of the request per run of `executePart`, in order. A part that does not finish stops the rest, and the
+    /// outcome says what was done and where it stopped, so a multi-part request never reports a false "Done".
     private func execute(_ command: String, run: inout Run, events: @escaping @Sendable (AgentEvent) -> Void) async -> AgentOutcome {
+        let parts = Subgoals.split(command)
+        guard parts.count > 1 else { return await executePart(command, run: &run, events: events) }
+        var finished: [String] = []
+        for (index, part) in parts.enumerated() {
+            events(.subgoal("\(index + 1)/\(parts.count): \(part)"))
+            let outcome = await executePart(part, run: &run, events: events)
+            switch outcome {
+            case .completed:
+                finished.append(part)
+            case .uncertain(let reason):
+                let done = finished.isEmpty ? "" : "I did “\(finished.joined(separator: "” and “"))”, but "
+                return .uncertain("\(done)I stopped at “\(part)”. \(reason)")
+            case .declined, .cancelled, .failed:
+                return outcome
+            }
+        }
+        return .completed("all \(parts.count) parts: “\(parts.joined(separator: "”, then “"))”")
+    }
+
+    private func executePart(_ command: String, run: inout Run, events: @escaping @Sendable (AgentEvent) -> Void) async -> AgentOutcome {
+        var part = Run()
+        defer {
+            run.taskClass = max(run.taskClass, part.taskClass)
+            run.paths.append(part.pathText)
+            run.attempts += part.attempts
+            run.steps += part.steps
+        }
+        return await executeOne(command, run: &part, events: events)
+    }
+
+    private func executeOne(_ command: String, run: inout Run, events: @escaping @Sendable (AgentEvent) -> Void) async -> AgentOutcome {
         let taskClass = await classifier.classify(command)
         run.taskClass = taskClass
         events(.classified(taskClass.rawValue))
@@ -65,7 +100,7 @@ public struct TaskPipeline: AgentRunner {
 
         // Cache hit: replay with no model call, then one eval.
         if let cached {
-            run.path = "cache"
+            run.paths = ["cache"]
             events(.replaying(cached.recipe.template))
             switch await RecipeReplayer(screen: loop.screen, gate: loop.gate, catalog: loop.catalog).replay(cached, events: events) {
             case .finished(let done, let summaries):
@@ -96,7 +131,7 @@ public struct TaskPipeline: AgentRunner {
             case .failed(let detail):
                 return .failed(detail)
             }
-            run.path = "cache+kev"
+            run.paths = ["cache+kev"]
         }
 
         // Kev loop, at most `maxAttempts`, each continuing from the current screen and the steps that worked.

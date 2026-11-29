@@ -34,6 +34,7 @@ func describe(_ event: AgentEvent) -> String? {
     case .replaying(let s): "cache    \(s)"
     case .fellBack(let s): "fallback \(s)"
     case .retrying(let n): "retry    try \(n)"
+    case .subgoal(let s): "part     \(s)"
     case .observing(let s): "observe  \(s)"
     case .decided(let s): "decide   \(s)"
     case .awaitingConfirmation(let s): "confirm  \(s)"

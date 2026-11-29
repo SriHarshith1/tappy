@@ -24,8 +24,12 @@ final class SimPhone: ScreenDriver, @unchecked Sendable {
     private var popupShown = false
     private var scrolled = false
     private let options: Options
+    private var played: Set<String> = []
 
     init(_ options: Options = Options()) { self.options = options }
+
+    /// Apps that played something at any point (a later step may leave the app).
+    var playedApps: Set<String> { lock.withLock { played } }
 
     /// What is playing, and in which app.
     var playing: (app: String, title: String)? {
@@ -84,6 +88,11 @@ final class SimPhone: ScreenDriver, @unchecked Sendable {
                 page = .home; popup = false
             default:
                 break
+            }
+            switch page {
+            case .spotifyPlaying: played.insert("com.spotify.client")
+            case .youtubePlaying: played.insert("com.google.ios.youtube")
+            default: break
             }
             return ActionReceipt(dispatched: true)
         }
@@ -216,8 +225,11 @@ struct Scenario: Sendable {
         Scenario(name: "play below the fold", command: "play telugu songs on spotify", options: .init(playBelowFold: true)) { $0.playing != nil },
         Scenario(name: "youtube video", command: "play lofi beats on youtube") { $0.playing?.app == "com.google.ios.youtube" },
         Scenario(name: "open an app", command: "open settings") { $0.frontApp == "com.apple.Preferences" },
-        Scenario(name: "two steps", command: "open settings and then play lofi beats on youtube", future: true) {
+        Scenario(name: "two steps", command: "open settings and then play lofi beats on youtube") {
             $0.playing?.app == "com.google.ios.youtube"
+        },
+        Scenario(name: "two steps, reversed", command: "play telugu songs on spotify, then open settings") {
+            $0.playedApps.contains("com.spotify.client") && $0.frontApp == "com.apple.Preferences"
         },
     ]
 }

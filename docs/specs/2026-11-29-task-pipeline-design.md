@@ -178,7 +178,21 @@ other apps are not tested yet.
 - **Benchmark**: `KEV_URL=… swift run computah-sim --bench` runs scenarios on a simulated phone (Spotify playlist and
   artist pages, a "Try Premium" pop-up, a Play button below the fold, YouTube, Settings) and a recipe replay check.
   Kev 0.8B result: **7/7** (each task 0.0–0.3 s, at most 2 model calls; the replay needs only the classifier call).
-  The "two steps" scenario is for the sub-goal step and currently ends with a false "Done" after the first part.
+  The "two steps" scenario was for the sub-goal step (see below).
+
+## Revision: sub-goals (2026-11-29)
+
+- **Splitter** (`Pipeline/Subgoals.swift`), code only: a request splits at "and", "then", "and then", a comma or a
+  semicolon, only when the next part starts with an action verb and both parts have at least two words
+  ("open settings and then play lofi beats on youtube" → 2 parts; "play rock and roll on spotify" stays whole).
+- **Each part runs the whole flow** in order: its own classification, review, recipe lookup and save, loop and
+  recovery. Recipes are saved per part, so parts are reused across different combined requests.
+- **No false "Done"**: the pipeline reports "Done" only when every part finished. A part that stops ends the run with
+  "I did “…”, but I stopped at “…”. <reason>".
+- Event `subgoal("2/2: …")`; telemetry path joins parts ("kev > cache").
+- Benchmark: Kev 0.8B **9/9**, including "open settings and then play lofi beats on youtube" and
+  "play telugu songs on spotify, then open settings".
+- Not yet: a scratchpad that carries results between parts ("copy this and add it to notes").
 
 ## Events
 

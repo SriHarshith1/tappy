@@ -33,6 +33,8 @@ public enum AgentEvent: Sendable, Equatable, Codable {
     case fellBack(String)
     /// Attempt number that is starting after a failed attempt.
     case retrying(Int)
+    /// A multi-part request started its next part, e.g. "2/2: play lofi beats on youtube".
+    case subgoal(String)
     case finished(AgentOutcome)
 }
 
