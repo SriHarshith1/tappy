@@ -244,6 +244,18 @@ Tappy was "a classifier on deterministic code". To make it agentic while staying
 - Next: log planner traces (goal → plan → results) as training data for a Tappy adapter, so the phone-sized model
   learns to plan common tasks itself.
 
+## Planner size comparison (2026-11-29, M5 16 GB, same prompt)
+
+| Planner (4-bit MLX, Apache 2.0) | Download | Plan time | 7 planning goals | Benchmark (with execution) |
+|---|---|---|---|---|
+| Qwen3.5-4B | 3.0 GB | 0.6–3.3 s | 7/7 | 18/18 |
+| Qwen3.5-2B | 1.7 GB | 0.4–3.0 s | 5/7 (mood → web search; sloppy trip) | 17/18 |
+| Qwen3.5-0.8B | 0.6 GB | 0.2–2.1 s | 5/7 ("focus" → only "open Spotify"; trip without confirm) | 17/18 |
+
+Decision: keep the 4B planner on the Mac now. For phones, distill: fine-tune Qwen3.5-0.8B (the same base family as
+Kev 0.8B) on the 4B's successful plans from the trace log (`planner-sft.jsonl`, filter by planner name), then compare
+again on this table. `mlx_lm` (already in Kev's environment) can train a LoRA on the Mac.
+
 ## Events
 
 New `AgentEvent` cases: `classified(String)`, `replaying(String)`, `fellBack(String)`, `retrying(Int)`. The app's event list shows them.
