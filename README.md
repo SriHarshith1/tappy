@@ -78,12 +78,12 @@ scripts/make-dmg.sh          # → build/Tappy.dmg
 First run, from the menu-bar panel's Setup list:
 
 1. **Accessibility**: Allow, then turn Tappy on in System Settings › Privacy & Security › Accessibility.
-2. **Speech**: Download Whisper base.en (147 MB, once, into `~/Library/Application Support/Tappy/models`).
+2. **Speech**: Download Whisper small.en (218 MB, once, into `~/Library/Application Support/Tappy/models`).
 3. **Decision model**: Start Kev (runs Kev 0.8B offline from `~/.cache/computah/kev`, set up by `scripts/serve-kev.sh`).
 
 Test modes: `Tappy --transcribe clip.wav` (speech to text) and `Tappy --dump [bundle-id]` (what Tappy reads in an app).
 
-Open source only: speech is [OpenAI Whisper](https://github.com/openai/whisper) base.en (MIT) through
+Open source only: speech is [OpenAI Whisper](https://github.com/openai/whisper) small.en (MIT) through
 [WhisperKit](https://github.com/argmaxinc/argmax-oss-swift) (MIT) on the Neural Engine; decisions are
 [Kev 0.8B](https://github.com/jaredpalmer/kev) (Apache 2.0). Nothing leaves the Mac. Recipes, lessons and the telemetry
 queue live in `~/Library/Application Support/Tappy`.

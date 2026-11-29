@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds Tappy for the Mac and packs it into a small .dmg: build/Tappy.dmg
-# The speech model is not inside: Tappy downloads Whisper base.en (147 MB) on first use.
+# The speech model is not inside: Tappy downloads Whisper small.en (218 MB) on first use.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"

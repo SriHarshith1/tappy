@@ -162,7 +162,7 @@ final class AppModel {
         Task {
             defer { transcribing = false }
             do {
-                whisper = await transcriber.ready ? "ready" : "loading Whisper base.en…"
+                whisper = await transcriber.ready ? "ready" : "loading Whisper small.en…"
                 let text = try await transcriber.transcribe(samples)
                 whisper = "ready"
                 heard = text.isEmpty ? "(nothing heard)" : text
@@ -172,7 +172,7 @@ final class AppModel {
     }
 
     func loadWhisper() {
-        whisper = "downloading Whisper base.en (147 MB)…"
+        whisper = "downloading Whisper small.en (218 MB)…"
         Task {
             do { try await transcriber.load(); whisper = "ready" } catch { whisper = "error: \(error.localizedDescription)" }
         }
@@ -325,9 +325,9 @@ struct PanelView: View {
             }
             HStack {
                 check(model.whisper == "ready")
-                Text("Speech: Whisper base.en — \(model.whisper)").font(.caption).lineLimit(2)
+                Text("Speech: Whisper small.en — \(model.whisper)").font(.caption).lineLimit(2)
                 Spacer()
-                if model.whisper == "not loaded" { Button("Download 147 MB") { model.loadWhisper() }.font(.caption) }
+                if model.whisper == "not loaded" { Button("Download 218 MB") { model.loadWhisper() }.font(.caption) }
             }
             HStack {
                 check(model.kevUp)
