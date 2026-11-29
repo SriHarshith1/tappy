@@ -97,6 +97,43 @@ func tempURL(_ name: String) -> URL {
     }
 }
 
+@Suite struct ImpliedRouteTests {
+    @Test func abstainedRouteFollowsTheNamedApp() async {
+        let model = ScriptedModel([["route": nil, "app": "com.spotify.client"], ["outcome": "complete"]])
+        let screen = FakeScreen([.home])
+        #expect(await AgentLoop(model: model, screen: screen).run("open spotify") == .completed("open Spotify"))
+        #expect(screen.actions == [.openApp(bundleID: "com.spotify.client")])
+    }
+
+    @Test func abstainedRouteFollowsAChosenScreenAction() async {
+        let model = ScriptedModel([["route": nil, "app": "com.spotify.client", "action": "e3_tap"], ["outcome": "complete"]])
+        let screen = FakeScreen([playlist])
+        #expect(await AgentLoop(model: model, screen: screen).run("play it") == .completed("tap “Play”"))
+    }
+
+    @Test func openedAppCountsAsProgressEvenIfVerifyDisagrees() async {
+        let spotifyHome = ScreenSnapshot(bundleID: "com.spotify.client", appName: "Spotify", elements: [])
+        let model = ScriptedModel([["route": "open_app", "app": "com.spotify.client"], ["outcome": "no_effect"], ["route": nil]])
+        let screen = FakeScreen([.home, spotifyHome])
+        _ = await AgentLoop(model: model, screen: screen).run("open spotify")
+        #expect(model.calls.last?.state["verified_progress"] == "open Spotify")
+    }
+
+    @Test func abstainedRouteWithNothingConcreteStillStops() async {
+        let screen = FakeScreen([.home])
+        let model = ScriptedModel([["route": nil, "app": "com.apple.springboard"]])
+        #expect(await AgentLoop(model: model, screen: screen).run("x") == .uncertain("I wasn't sure what to do next."))
+        #expect(screen.actions.isEmpty)
+    }
+
+    @Test func riskyImpliedActionStillAsks() async {
+        let model = ScriptedModel([["route": nil, "action": "e5_tap"]])
+        let screen = FakeScreen([playlist])
+        #expect(await AgentLoop(model: model, screen: screen, gate: Gate(answer: false)).run("get premium") == .declined("tap “Buy Premium”"))
+        #expect(screen.actions.isEmpty)
+    }
+}
+
 @Suite struct ReplayerTests {
     @Test func riskyStepStillAsks() async {
         let recipe = Recipe(template: "get premium", steps: [.tap(ElementMatch(role: .button, label: "Buy Premium"))], taskClass: .needsReview)

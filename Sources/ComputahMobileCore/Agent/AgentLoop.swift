@@ -108,7 +108,13 @@ public struct AgentLoop: AgentRunner {
                 events(.acted(summary))
 
                 let after = try await screen.snapshot()
-                switch try await verify(source: source, before: before, after: after, summary: summary, progress: progress) {
+                var verdict = try await verify(source: source, before: before, after: after, summary: summary, progress: progress)
+                // The screen is evidence the model cannot overrule: an app that was asked for and is now in front is progress.
+                if verdict != "complete" && verdict != "progress", case .openApp(let id) = action,
+                   before.bundleID != id, after.bundleID == id {
+                    verdict = "progress"
+                }
+                switch verdict {
                 case "complete":
                     events(.verified("complete"))
                     trace.append(recorded)
@@ -195,7 +201,9 @@ public struct AgentLoop: AgentRunner {
             "observed_scene": screen.scene,
         ]
         let answers = try await model.choose(state: state, questions: questions)
-        guard let route = answers["route"]?.choice else { return .abstain("I wasn't sure what to do next.") }
+        guard let route = answers["route"]?.choice ?? Self.impliedRoute(answers, on: screen) else {
+            return .abstain("I wasn't sure what to do next.")
+        }
         let value = answers["value_start"]?.choice.flatMap { start in
             answers["value_end"]?.choice.flatMap { source.span(from: start, to: $0) }
         }
@@ -239,6 +247,16 @@ public struct AgentLoop: AgentRunner {
                 return .act(.tap(elementID: id), "tap \(name)", .tap(match))
             }
         }
+    }
+
+    /// Small models (Kev 0.8B) often abstain on the abstract route question while they answer the concrete ones well.
+    /// Then the concrete answers decide: an app that is not open yet → open it (harmless); a chosen screen action →
+    /// that action (risky ones still pass the confirmation gate). Links are not implied: their value spans are the
+    /// weakest answers. With neither, the loop still abstains.
+    static func impliedRoute(_ answers: [String: ChoiceAnswer], on screen: ScreenSnapshot) -> String? {
+        if let app = answers["app"]?.choice, app != screen.bundleID { return "open_app" }
+        if answers["action"]?.choice != nil { return "screen_action" }
+        return nil
     }
 
     // MARK: Verify
