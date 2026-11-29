@@ -51,4 +51,16 @@ public enum Subgoals {
         }
         return parts.map { $0.joined(separator: " ") }.filter { !$0.isEmpty }
     }
+
+    /// A later part that names no app works in the app an earlier part named, for media and app verbs:
+    /// ["open spotify", "play some pop songs"] → ["open spotify", "play some pop songs on Spotify"].
+    public static func carryApp(_ parts: [String], catalog: Catalog) -> [String] {
+        var last: AppEntry?
+        return parts.map { part in
+            let parsed = ParsedRequest(part, catalog: catalog)
+            if let app = parsed.app { last = app; return part }
+            guard let last, !parsed.words.isDisjoint(with: ["play", "listen", "watch", "search", "find"]) else { return part }
+            return "\(part) on \(last.name)"
+        }
+    }
 }

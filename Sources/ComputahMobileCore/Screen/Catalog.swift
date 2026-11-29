@@ -97,13 +97,14 @@ public struct Catalog: Sendable, Equatable, Codable {
         AppEntry("com.spotify.client", "Spotify"),
         AppEntry("com.apple.Terminal", "Terminal"),
         AppEntry("com.google.Chrome", "Google Chrome", aliases: ["chrome"]),
+        AppEntry("youtube.web", "YouTube"),   // a website on the Mac: opens in the default browser
     ], links: [
         LinkTemplate("spotify_search", "Open Spotify search results for words from the request.", "spotify:search:{q}", app: "com.spotify.client"),
         LinkTemplate("music_search", "Open Apple Music search for words from the request.", "music://music.apple.com/search?term={q}", app: "com.apple.Music"),
         LinkTemplate("maps_search", "Search Apple Maps for a place from the request.", "maps://?q={q}", app: "com.apple.Maps"),
         LinkTemplate("maps_directions", "Start Apple Maps directions to a place from the request.", "maps://?daddr={q}", app: "com.apple.Maps"),
         LinkTemplate("web_search", "Search the web for words from the request.", "https://duckduckgo.com/?q={q}", app: "com.apple.Safari"),
-        LinkTemplate("youtube_web", "Search YouTube on the web for words from the request.", "https://www.youtube.com/results?search_query={q}", app: "com.apple.Safari"),
+        LinkTemplate("youtube_web", "Search YouTube on the web for words from the request.", "https://www.youtube.com/results?search_query={q}", app: "youtube.web"),
         LinkTemplate("run_shortcut", "Run the user's Shortcut whose name is in the request.", "shortcuts://run-shortcut?name={q}", app: "com.apple.shortcuts"),
     ])
 }

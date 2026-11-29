@@ -61,7 +61,7 @@ public struct TaskPipeline: AgentRunner {
     /// One part of the request per run of `executePart`, in order. A part that does not finish stops the rest, and the
     /// outcome says what was done and where it stopped, so a multi-part request never reports a false "Done".
     private func execute(_ command: String, run: inout Run, events: @escaping @Sendable (AgentEvent) -> Void) async -> AgentOutcome {
-        let parts = Subgoals.split(command)
+        let parts = Subgoals.carryApp(Subgoals.split(command), catalog: loop.catalog)
         guard parts.count > 1 else { return await executePart(command, run: &run, events: events) }
         var finished: [String] = []
         for (index, part) in parts.enumerated() {

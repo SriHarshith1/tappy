@@ -471,6 +471,53 @@ final class ScriptedAsker: Asker, @unchecked Sendable {
     }
 }
 
+@Suite struct MacLiveRunFixes {
+    @Test func laterPartsInheritTheApp() {
+        #expect(Subgoals.carryApp(["Open Spotify", "play some pop songs"], catalog: .mac) == ["Open Spotify", "play some pop songs on Spotify"])
+        #expect(Subgoals.carryApp(["open settings", "play lofi beats on youtube"], catalog: .mac) == ["open settings", "play lofi beats on youtube"])
+        #expect(Subgoals.carryApp(["open notes", "add milk"], catalog: .mac) == ["open notes", "add milk"], "only media and search verbs")
+    }
+
+    @Test func songTitlesKeepTheirFirstWords() {
+        let q = { (text: String) in ParsedRequest(text, catalog: .mac).query }
+        #expect(q("play I really want to stay at your house on youtube") == "I really want to stay at your house")
+        #expect(q("play you belong with me on spotify") == "you belong with me")
+        #expect(q("play a thousand years") == "a thousand years")
+        #expect(q("I want to listen to lofi beats on spotify") == "lofi beats")
+        #expect(q("can you search youtube for cat videos") == "cat videos")
+    }
+
+    let youtube = ParsedRequest("play i really want to stay at your house on youtube", catalog: .mac)
+    let results = ScreenSnapshot(bundleID: "net.imput.helium", appName: "Helium", elements: [
+        ScreenElement(id: "e1", role: .textField, label: "Address and search bar", value: "youtube.com/results"),
+        ScreenElement(id: "e2", role: .link, label: "Home"),
+        ScreenElement(id: "e3", role: .link, label: "I Really Want to Stay at Your House - Rosa Walton"),
+        ScreenElement(id: "e4", role: .link, label: "Cyberpunk Edgerunners OST: I Really Want to Stay at Your House"),
+        ScreenElement(id: "e5", role: .link, label: "Subscriptions"),
+    ])
+
+    @Test func youtubeIsAWebAppOnTheMac() {
+        #expect(youtube.app?.bundleID == "youtube.web")
+        guard case .act(let search) = PlayMediaPlaybook().next(youtube, screen: .home, progress: [], catalog: .mac) else {
+            Issue.record("expected the search link"); return
+        }
+        #expect(search.action == .openURL(URL(string: "https://www.youtube.com/results?search_query=i%20really%20want%20to%20stay%20at%20your%20house")!))
+    }
+
+    @Test func webResultsAreTitleLinksAndPauseMeansPlaying() {
+        let searched = ["open youtube_web for “i really want to stay at your house”"]
+        guard case .choose(let items) = PlayMediaPlaybook().next(youtube, screen: results, progress: searched, catalog: .mac) else {
+            Issue.record("expected a choice of videos"); return
+        }
+        #expect(Set(items.map(\.id)) == ["e3_tap", "e4_tap"], "titles only, no menu links")
+        let playing = ScreenSnapshot(bundleID: "net.imput.helium", appName: "Helium", elements: [
+            ScreenElement(id: "e9", role: .button, label: "Pause (k)"),
+        ])
+        #expect(PlayMediaPlaybook().next(youtube, screen: playing, progress: searched, catalog: .mac) == .done)
+        #expect(PlayMediaPlaybook().owns(youtube, screen: .home, catalog: .mac), "owned: only a Pause button can end it")
+    }
+}
+
 @Suite struct ReplayerTests {
     @Test func riskyStepStillAsks() async {
         let recipe = Recipe(template: "get premium", steps: [.tap(ElementMatch(role: .button, label: "Buy Premium"))], taskClass: .needsReview)

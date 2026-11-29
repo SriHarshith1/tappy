@@ -139,6 +139,11 @@ final class MacScreenDriver: ScreenDriver, @unchecked Sendable {
         let app = target()
         switch action {
         case .openApp(let bundleID):
+            // Web apps (YouTube on the Mac) open their site in the default browser.
+            if let site = Self.webApps[bundleID] {
+                guard NSWorkspace.shared.open(site) else { return ActionReceipt(dispatched: false, detail: "No browser opened \(site).") }
+                break
+            }
             guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else {
                 return ActionReceipt(dispatched: false, detail: "\(bundleID) is not installed.")
             }
@@ -146,7 +151,17 @@ final class MacScreenDriver: ScreenDriver, @unchecked Sendable {
             config.activates = true
             _ = try? await NSWorkspace.shared.openApplication(at: url, configuration: config)
         case .openURL(let url):
-            guard NSWorkspace.shared.open(url) else { return ActionReceipt(dispatched: false, detail: "No app opens \(url.scheme ?? "this link").") }
+            // Open each link in its own app: another app may also claim "spotify:" (a live run opened it in Sonora).
+            let config = NSWorkspace.OpenConfiguration()
+            config.activates = true
+            if let owner = Self.schemeApps[url.scheme?.lowercased() ?? ""],
+               let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: owner) {
+                guard (try? await NSWorkspace.shared.open([url], withApplicationAt: appURL, configuration: config)) != nil else {
+                    return ActionReceipt(dispatched: false, detail: "\(owner) did not open the link.")
+                }
+            } else if !NSWorkspace.shared.open(url) {
+                return ActionReceipt(dispatched: false, detail: "No app opens \(url.scheme ?? "this link").")
+            }
         case .tap(let id):
             guard let node = node(id) else { return ActionReceipt(dispatched: false, detail: "That control is gone.") }
             app?.activate()
@@ -182,6 +197,12 @@ final class MacScreenDriver: ScreenDriver, @unchecked Sendable {
     }
 
     private func node(_ id: String) -> AXUIElement? { lock.withLock { byID[id] } }
+
+    /// The app that must open each link scheme.
+    static let schemeApps = ["spotify": "com.spotify.client", "music": "com.apple.Music", "maps": "com.apple.Maps",
+                             "shortcuts": "com.apple.shortcuts"]
+    /// Catalog "apps" that are websites on the Mac.
+    static let webApps = ["youtube.web": URL(string: "https://www.youtube.com")!]
 
     // MARK: Accessibility helpers
 

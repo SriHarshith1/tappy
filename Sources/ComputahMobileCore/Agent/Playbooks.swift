@@ -27,6 +27,15 @@ extension Array where Element == any Playbook {
 
 public enum Playbooks {
     public static let standard: [any Playbook] = [OpenAppPlaybook(), PlayMediaPlaybook()]
+
+    /// Mac browsers: a web app ("youtube.web") is in front when one of these is.
+    public static let browsers: Set<String> = ["com.apple.Safari", "com.google.Chrome", "net.imput.helium", "company.thebrowser.Browser",
+                                               "org.mozilla.firefox", "com.brave.Browser", "com.microsoft.edgemac", "com.operasoftware.Opera"]
+
+    /// Whether the app is in front; for a web app, whether a browser is.
+    public static func isInApp(_ screen: ScreenSnapshot, _ appID: String) -> Bool {
+        screen.bundleID == appID || (appID.hasSuffix(".web") && browsers.contains(screen.bundleID))
+    }
 }
 
 /// "open settings": open the app, then done when it is in front.
@@ -41,7 +50,7 @@ public struct OpenAppPlaybook: Playbook {
 
     public func next(_ request: ParsedRequest, screen: ScreenSnapshot, progress: [String], catalog: Catalog) -> PlaybookStep? {
         guard owns(request, screen: screen, catalog: catalog), let app = request.app else { return nil }
-        if screen.bundleID == app.bundleID { return .done }
+        if Playbooks.isInApp(screen, app.bundleID) { return .done }
         return .act(ActionMenu.item("open_\(app.bundleID)", "Open \(app.name).", .openApp(bundleID: app.bundleID),
                                     "open \(app.name)", .openApp(bundleID: app.bundleID), 100))
     }
@@ -52,7 +61,8 @@ public struct PlayMediaPlaybook: Playbook {
     public init() {}
     static let verbs: Set<String> = ["play", "listen", "watch"]
     /// Media apps and their search links.
-    static let links = ["com.spotify.client": "spotify_search", "com.google.ios.youtube": "youtube_search", "com.apple.Music": "music_search"]
+    static let links = ["com.spotify.client": "spotify_search", "com.google.ios.youtube": "youtube_search", "com.apple.Music": "music_search",
+                        "youtube.web": "youtube_web"]
 
     /// The media app this request is for: the named one, or the media app in front.
     func app(for request: ParsedRequest, screen: ScreenSnapshot) -> String? {
@@ -69,13 +79,14 @@ public struct PlayMediaPlaybook: Playbook {
               let appID = app(for: request, screen: screen), let linkID = Self.links[appID],
               let link = catalog.links.first(where: { $0.id == linkID }), let url = link.url(value: query) else { return nil }
 
-        if screen.bundleID == appID && Self.isPlaying(screen) { return .done }
+        let inApp = Playbooks.isInApp(screen, appID)
+        if inApp && Self.isPlaying(screen) { return .done }
         let search = ActionMenu.linkItem(link, url, query, catalog, score: 100)
         // Searched, and the app was not reopened since (recovery may restart the app at its start screen).
         let appName = catalog.apps.first { $0.bundleID == appID }?.name ?? appID
         let searched = progress.lastIndex(where: { $0 == search.summary })
             .map { i in !progress[(i + 1)...].contains("open \(appName)") } ?? false
-        guard screen.bundleID == appID, searched else { return searched ? nil : .act(search) }
+        guard inApp, searched else { return searched ? nil : .act(search) }
 
         let offered = screen.elements.filter(SafetyPolicy.isOffered)
         // A page with a Play (or Shuffle) button is the chosen playlist, album or video: start it.
@@ -86,7 +97,12 @@ public struct PlayMediaPlaybook: Playbook {
         // A results list: the model picks among the few results that share the most words with the request.
         let words = Set(query.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init))
         // Results already opened (a dead end we came back from) are not offered again.
-        let results = offered.filter { $0.role == .cell && !$0.label.isEmpty && !progress.contains("tap “\($0.label)”") }
+        let fresh = offered.filter { !$0.label.isEmpty && !progress.contains("tap “\($0.label)”") }
+        var results = fresh.filter { $0.role == .cell }
+        if results.isEmpty && appID.hasSuffix(".web") {
+            // Web results are links: keep titles that share a word with the request (not menus or channel names).
+            results = fresh.filter { $0.role == .link && $0.label.count >= 12 && Self.overlap($0.label, words) > 0 }
+        }
         guard !results.isEmpty else { return nil }
         let ranked = results.enumerated().sorted { a, b in
             let (sa, sb) = (Self.overlap(a.element.label, words), Self.overlap(b.element.label, words))
@@ -107,7 +123,8 @@ public struct PlayMediaPlaybook: Playbook {
         screen.elements.contains { element in
             guard element.visible else { return false }
             let label = element.label.lowercased()
-            return (element.role == .button && label == "pause") || label.hasPrefix("now playing")
+            // "Pause", or the YouTube player's "Pause (k)".
+            return (element.role == .button && label.hasPrefix("pause")) || label.hasPrefix("now playing")
         }
     }
 }

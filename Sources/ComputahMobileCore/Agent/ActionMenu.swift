@@ -8,11 +8,15 @@ public struct ParsedRequest: Sendable, Equatable {
     /// Normalized words of the request, for ranking menu items.
     public let words: Set<String>
 
-    static let leading: Set<String> = ["play", "search", "find", "look", "up", "for", "open", "launch", "start", "show", "me",
-        "watch", "listen", "to", "type", "write", "put", "add", "please", "hey", "tappy", "can", "you", "could", "would",
-        "i", "want", "go", "a", "an", "some", "my", "and", "in", "on"]
-    static let trailing: Set<String> = ["on", "in", "using", "with", "via", "into", "app", "please", "for", "me", "now", "to",
-        "and", "the"]
+    /// Lead-in phrases removed whole ("i want to play x" → "x"); single words like "I" or "a" may start a title.
+    static let leadIns: [[String]] = [["i", "want", "to"], ["i'd", "like", "to"], ["i", "would", "like", "to"], ["can", "you"],
+                                      ["could", "you"], ["would", "you"], ["please"], ["hey", "tappy"], ["hey"], ["tappy"]]
+    /// Command verbs at the start, and the word that may follow one ("search for", "listen to", "look up").
+    static let verbs: Set<String> = ["play", "search", "find", "look", "open", "launch", "start", "show", "watch", "listen", "type",
+                                     "write", "put", "add", "go", "pull"]
+    static let afterVerb: Set<String> = ["for", "to", "up", "me"]
+    /// Words left dangling at the end once the app name is removed ("… on spotify" → "… on").
+    static let trailing: Set<String> = ["on", "in", "using", "with", "via", "into", "app", "please", "now"]
 
     static func normalize(_ word: Substring) -> String {
         word.lowercased().trimmingCharacters(in: CharacterSet.punctuationCharacters.union(.symbols))
@@ -41,7 +45,19 @@ public struct ParsedRequest: Sendable, Equatable {
         app = best?.app
         if let best { pairs.removeSubrange(best.start..<best.start + best.length) }
 
-        while let first = pairs.first, Self.leading.contains(first.word) { pairs.removeFirst() }
+        var stripping = true
+        while stripping {
+            stripping = false
+            for phrase in Self.leadIns where pairs.count >= phrase.count && Array(pairs.prefix(phrase.count).map(\.word)) == phrase {
+                pairs.removeFirst(phrase.count)
+                stripping = true
+                break
+            }
+        }
+        while let first = pairs.first, Self.verbs.contains(first.word) {
+            pairs.removeFirst()
+            while let next = pairs.first, Self.afterVerb.contains(next.word) { pairs.removeFirst() }
+        }
         while let last = pairs.last, Self.trailing.contains(last.word) { pairs.removeLast() }
         let text = Recipe.unquote(pairs.map(\.original).joined(separator: " "))
         query = text.isEmpty ? nil : text
