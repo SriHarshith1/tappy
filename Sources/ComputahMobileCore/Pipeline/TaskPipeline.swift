@@ -74,8 +74,9 @@ public struct TaskPipeline: AgentRunner {
                 let screen = (try? await loop.screen.snapshot()) ?? .home
                 // A playbook that owns the task decides from the screen; the model evaluates only the rest.
                 let request = ParsedRequest(command, catalog: loop.catalog)
-                let owner = loop.playbooks.lazy.compactMap { $0.next(request, screen: screen, progress: summaries, catalog: loop.catalog) }.first
-                let finished = if let owner { owner == .done } else {
+                let finished = if let owner = loop.playbooks.owner(of: request, screen: screen, catalog: loop.catalog) {
+                    owner.next(request, screen: screen, progress: summaries, catalog: loop.catalog) == .done
+                } else {
                     await TaskEvaluator(model: loop.model).isDone(command, screen: screen, progress: summaries)
                 }
                 if finished {

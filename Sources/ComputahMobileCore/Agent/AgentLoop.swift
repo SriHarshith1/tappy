@@ -117,11 +117,12 @@ public struct AgentLoop: AgentRunner {
                 let after = try await screen.snapshot()
                 // A playbook that owns this task decides "done" from the screen; the model is asked only otherwise.
                 let request = ParsedRequest(source.source, catalog: catalog)
-                let doneSoFar = progress + [summary]
-                let owner = playbooks.lazy.compactMap { $0.next(request, screen: after, progress: doneSoFar, catalog: self.catalog) }.first
-                var verdict = owner == .done ? "complete"
-                    : try await verify(source: source, before: before, after: after, summary: summary, progress: progress)
-                if verdict == "complete", let owner, owner != .done { verdict = "not_yet" }
+                var verdict: String
+                if let owner = playbooks.owner(of: request, screen: after, catalog: catalog) {
+                    verdict = owner.next(request, screen: after, progress: progress + [summary], catalog: catalog) == .done ? "complete" : "not_yet"
+                } else {
+                    verdict = try await verify(source: source, before: before, after: after, summary: summary, progress: progress)
+                }
                 // The screen is evidence the model cannot overrule: a visible change is progress, an unchanged screen is not.
                 if verdict != "complete" && verdict != "progress" && after != before {
                     verdict = "progress"
@@ -131,12 +132,12 @@ public struct AgentLoop: AgentRunner {
                 switch verdict {
                 case "complete":
                     events(.verified("complete"))
-                    trace.append(recorded)
+                    if !Recovery.isDismiss(summary) { trace.append(recorded) }
                     return .completed(summary)
                 case "progress":
                     events(.verified("progress"))
                     noEffect = 0
-                    trace.append(recorded)
+                    if !Recovery.isDismiss(summary) { trace.append(recorded) }   // pop-ups are temporary: not in recipes
                     progress.append(summary)
                 default:
                     events(.verified("no effect"))
@@ -186,6 +187,15 @@ public struct AgentLoop: AgentRunner {
                 return try await pick(from: items, narrowed: true, source: source, screen: screen, progress: progress)
             }
         }
+        // Recovery ladder: when the last step had no effect, or a playbook owns the task but has no step for this screen.
+        let owned = playbooks.owner(of: request, screen: screen, catalog: catalog) != nil
+        if owned || progress.last?.hasSuffix("(no visible effect)") == true {
+            if let item = Recovery.next(request, screen: screen, progress: progress, catalog: catalog),
+               let action = item.action, let recorded = item.recorded {
+                return .act(action, item.summary, recorded)
+            }
+            if owned { return .abstain("I got stuck in \(screen.appName), and closing, scrolling and going back did not help.") }
+        }
         return try await pick(from: menu(for: source.source, screen: screen, progress: progress), narrowed: false,
                               source: source, screen: screen, progress: progress)
     }
@@ -209,15 +219,18 @@ public struct AgentLoop: AgentRunner {
         return .act(action, item.summary, recorded)
     }
 
-    /// Small models over-pick `none_here`. When it wins by less than `closeCall`, take the model's best real item if code
-    /// agrees: on the general menu it must be the item code ranked first; on a playbook's narrowed list every item is
-    /// already code-approved. Risky items still go through the gate.
-    static func agreedPick(_ answer: ChoiceAnswer, items: [MenuItem], narrowed: Bool = false, closeCall: Double = 0.1) -> String? {
+    /// Small models over-pick `none_here`. When it wins by a small margin, take the model's best real item if code agrees:
+    /// - general menu: the item must be the one code ranked first (margin under `closeCall`);
+    /// - a playbook's narrowed list (all items code-approved): margin under `closeCall`, or under `strongAgreement`
+    ///   when code also ranked that item first (two independent signals agree). Risky items still go through the gate.
+    static func agreedPick(_ answer: ChoiceAnswer, items: [MenuItem], narrowed: Bool = false,
+                           closeCall: Double = 0.1, strongAgreement: Double = 0.2) -> String? {
         guard let codeTop = items.first, let pNone = answer.probabilities[SystemOneClient.noneID] else { return nil }
         let real = answer.probabilities.filter { $0.key != SystemOneClient.noneID && $0.key != ActionMenu.doneID }
-        guard let best = real.max(by: { $0.value < $1.value }), pNone - best.value < closeCall,
-              narrowed ? items.contains(where: { $0.id == best.key }) : best.key == codeTop.id else { return nil }
-        return best.key
+        guard let best = real.max(by: { $0.value < $1.value }) else { return nil }
+        let lead = pNone - best.value
+        if best.key == codeTop.id { return lead < (narrowed ? strongAgreement : closeCall) ? best.key : nil }
+        return narrowed && lead < closeCall && items.contains(where: { $0.id == best.key }) ? best.key : nil
     }
 
     // MARK: Verify

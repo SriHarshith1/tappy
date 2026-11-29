@@ -144,7 +144,7 @@ func tempURL(_ name: String) -> URL {
     @Test func unchangedScreenIsNoEffectEvenIfVerifySaysProgress() async {
         let model = ScriptedModel([["next": "swipe_up"], ["outcome": "progress"], ["next": "swipe_down"], ["outcome": "progress"]])
         let screen = FakeScreen([playlist])
-        #expect(await AgentLoop(model: model, screen: screen, maxMenuItems: 12).run("find more") == .uncertain("Nothing changed after I tried to scroll up."))
+        #expect(await AgentLoop(model: model, screen: screen, maxMenuItems: 12).run("find more") == .uncertain("Nothing changed after I tried to go back."))
     }
 
     @Test func riskyMenuPickStillAsks() async {
@@ -184,6 +184,11 @@ func tempURL(_ name: String) -> URL {
         let liveRun = ChoiceAnswer(choice: nil, confidence: 0.01, probabilities: ["none_here": 0.37, "e8_tap": 0.36, "e7_tap": 0.25])
         #expect(AgentLoop.agreedPick(liveRun, items: results, narrowed: true) == "e8_tap", "a playbook's list is all code-approved")
         #expect(AgentLoop.agreedPick(liveRun, items: results, narrowed: false) == nil)
+        // Live YouTube run: none 0.47, top video 0.36 (also code's first) → two signals agree.
+        let youtube = ChoiceAnswer(choice: nil, confidence: 0.1, probabilities: ["none_here": 0.47, "e7_tap": 0.36, "e8_tap": 0.17])
+        #expect(AgentLoop.agreedPick(youtube, items: results, narrowed: true) == "e7_tap")
+        let farOff = ChoiceAnswer(choice: nil, confidence: 0.4, probabilities: ["none_here": 0.7, "e7_tap": 0.2, "e8_tap": 0.1])
+        #expect(AgentLoop.agreedPick(farOff, items: results, narrowed: true) == nil, "a clear none still stops")
     }
 
     @Test func probabilitiesGiveARelativeMargin() {
@@ -236,12 +241,12 @@ func tempURL(_ name: String) -> URL {
 
     @Test func playbookOverrulesAnEarlyCompleteAndEndsWhenMusicPlays() async {
         // The model says "complete" after the playlist opens; the playbook knows Play is still missing.
-        let model = ScriptedModel([["outcome": "not_yet"], ["next": "e7_tap"], ["outcome": "complete"]])
+        let model = ScriptedModel([["next": "e7_tap"]])
         let screen = FakeScreen([.home, spotifyResults, spotifyResults, playlist, playlist, playing])
         let outcome = await AgentLoop(model: model, screen: screen).run("play telugu songs on spotify")
         #expect(outcome == .completed("tap “Play”"))
         #expect(screen.actions.last == .tap(elementID: "e3"))
-        #expect(model.calls.count == 3, "no verify call once the playbook sees music playing")
+        #expect(model.calls.count == 1, "the playbook owns the task: the model only picks the result, never verifies")
     }
 
     @Test func verifyIsOneYesNoQuestion() async {
@@ -249,6 +254,49 @@ func tempURL(_ name: String) -> URL {
         _ = await AgentLoop(model: model, screen: FakeScreen([.home, settingsHome]), playbooks: []).run("go to settings")
         #expect(model.calls.count == 2)
         #expect(model.calls[1].questions.first?.options.map(\.id) == ["complete", "not_yet"])
+    }
+}
+
+@Suite struct RecoveryTests {
+    let request = ParsedRequest("play telugu songs on spotify", catalog: .standard)
+    let popup = ScreenSnapshot(bundleID: "com.spotify.client", appName: "Spotify", elements: [
+        ScreenElement(id: "p0", role: .staticText, label: "Try Premium free for 1 month"),
+        ScreenElement(id: "p1", role: .button, label: "Try free"),
+        ScreenElement(id: "p2", role: .button, label: "Not now"),
+    ])
+    let stuck = ScreenSnapshot(bundleID: "com.spotify.client", appName: "Spotify", elements: [
+        ScreenElement(id: "e1", role: .button, label: "Cancel"), ScreenElement(id: "e2", role: .staticText, label: "Loading"),
+    ])
+
+    @Test func ladderClosesPopupThenScrollsThenGoesBackThenReopens() {
+        let next = { (screen: ScreenSnapshot, progress: [String]) in
+            Recovery.next(self.request, screen: screen, progress: progress, catalog: .standard)?.summary
+        }
+        #expect(next(popup, []) == "tap “Not now”")
+        #expect(next(stuck, []) == "scroll down", "Cancel is never tapped: in search bars it clears the search")
+        #expect(next(stuck, ["scroll down (no visible effect)"]) == "go back")
+        #expect(next(stuck, ["scroll down", "go back"]) == "open Spotify")
+        #expect(next(stuck, ["scroll down", "go back", "scroll down", "go back"]) == nil, "the ladder has a step limit")
+    }
+
+    @Test func popupIsClosedByCodeAndNeverSavedInTheRecipe() async {
+        let model = ScriptedModel([["next": "e7_tap"]])
+        let screen = FakeScreen([.home, popup, popup, spotifyResults, spotifyResults, playlist, playlist, nowPlaying])
+        let loop = AgentLoop(model: model, screen: screen)
+        let (outcome, trace, _) = await loop.runTraced("play telugu songs on spotify")
+        #expect(outcome == .completed("tap “Play”"))
+        #expect(screen.actions.contains(.tap(elementID: "p2")))
+        #expect(!screen.actions.contains(.tap(elementID: "p1")), "never the upsell")
+        #expect(trace == spotifyRecipe.steps.map { $0 == spotifyRecipe.steps[0] ? .openLink(id: "spotify_search", value: .literal("telugu songs")) : $0 })
+        #expect(model.calls.count == 1)
+    }
+
+    @Test func ownedTaskThatStaysStuckStopsWithAClearReason() async {
+        let model = ScriptedModel([])
+        let loop = AgentLoop(model: model, screen: FakeScreen([.home, stuck]), maxNoEffect: 9)
+        let outcome = await loop.run("play telugu songs on spotify")
+        #expect(outcome == .uncertain("I got stuck in Spotify, and closing, scrolling and going back did not help."))
+        #expect(model.calls.isEmpty, "recovery is all code")
     }
 }
 
@@ -271,7 +319,7 @@ func tempURL(_ name: String) -> URL {
 
     @Test func missRunsKevAndSavesRecipe() async {
         let model = ScriptedModel([
-            ["outcome": "not_yet"], ["next": "e7_tap"], ["outcome": "not_yet"],
+            ["next": "e7_tap"],
         ])
         let store = MemoryRecipeStore(), telemetry = MemoryTelemetry()
         let screen = FakeScreen([.home, spotifyResults, spotifyResults, playlist, playlist, nowPlaying])
@@ -297,7 +345,7 @@ func tempURL(_ name: String) -> URL {
     @Test func divergenceHandsOverToKevWithProgress() async {
         let changed = ScreenSnapshot(bundleID: "com.spotify.client", appName: "Spotify",
                                      elements: spotifyResults.elements.filter { $0.id != "e7" })
-        let model = ScriptedModel([["next": "e9_tap"], ["outcome": "complete"]])
+        let model = ScriptedModel([["next": "e9_tap"]])
         let telemetry = MemoryTelemetry(), events = EventBox()
         let screen = FakeScreen([.home, changed, changed, playlist, playlist, nowPlaying])
         let outcome = await pipeline(model, screen, store: MemoryRecipeStore([spotifyRecipe]), telemetry: telemetry)

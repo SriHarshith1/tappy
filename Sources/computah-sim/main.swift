@@ -1,104 +1,11 @@
 import Foundation
 import ComputahMobileCore
 
-/// Runs the real agent loop with a live decision model against a simulated iPhone, so Kev (or Jev) can be tried
-/// without Xcode or a device.
+/// Runs Tappy's real pipeline with a live decision model against a simulated iPhone (SimPhone.swift), so Kev can be
+/// tried without Xcode or a device.
 ///
-///     KEV_URL=http://127.0.0.1:8009 swift run computah-sim "play telugu songs on spotify"
-///     TYPESAFE_API_KEY=... swift run computah-sim "play telugu songs on spotify"
-
-/// A small Spotify that reacts to actions: Home → search results → playlist → playing.
-final class SimulatedPhone: ScreenDriver, @unchecked Sendable {
-    enum Page { case home, spotifyHome, search(String), playlist(String), playing(String) }
-    private let lock = NSLock()
-    private var page = Page.home
-
-    var isPlaying: Bool { lock.withLock { if case .playing = page { true } else { false } } }
-
-    func snapshot() async throws -> ScreenSnapshot {
-        lock.withLock { Self.render(page) }
-    }
-
-    func perform(_ action: ScreenAction) async throws -> ActionReceipt {
-        lock.withLock {
-            let before = Self.render(page)
-            switch action {
-            case .openApp(let bundleID) where bundleID == "com.spotify.client":
-                page = .spotifyHome
-            case .openURL(let url) where url.scheme == "spotify":
-                let query = url.absoluteString.components(separatedBy: "spotify:search:").last?.removingPercentEncoding ?? ""
-                page = .search(query)
-            case .type("e1", let text):
-                page = .search(text)
-            case .tap(let id):
-                guard let element = before.element(id) else { break }
-                switch (page, element.role) {
-                case (.spotifyHome, _) where id == "e2": page = .search("")
-                case (.search, .cell): page = .playlist(element.label.components(separatedBy: ",")[0])
-                case (.playlist(let name), _) where element.label == "Play" || element.label == "Shuffle": page = .playing(name)
-                default: break
-                }
-            case .back:
-                switch page {
-                case .playlist, .playing: page = .search("telugu songs")
-                case .search: page = .spotifyHome
-                default: break
-                }
-            case .home:
-                page = .home
-            default:
-                break
-            }
-            return ActionReceipt(dispatched: true)
-        }
-    }
-
-    static func render(_ page: Page) -> ScreenSnapshot {
-        let spotify = { (elements: [ScreenElement]) in
-            ScreenSnapshot(bundleID: "com.spotify.client", appName: "Spotify", elements: elements + [
-                ScreenElement(id: "t1", role: .tab, label: "Home"),
-                ScreenElement(id: "t2", role: .tab, label: "Search"),
-                ScreenElement(id: "t3", role: .tab, label: "Your Library"),
-            ])
-        }
-        switch page {
-        case .home:
-            return .home
-        case .spotifyHome:
-            return spotify([
-                ScreenElement(id: "e1", role: .staticText, label: "Good evening"),
-                ScreenElement(id: "e2", role: .button, label: "Search"),
-                ScreenElement(id: "e3", role: .cell, label: "Liked Songs, Playlist"),
-                ScreenElement(id: "e4", role: .cell, label: "Daily Mix 1, Playlist"),
-            ])
-        case .search(let query):
-            let results = query.lowercased().contains("telugu") ? [
-                ScreenElement(id: "e7", role: .cell, label: "Top Telugu Hits, Playlist"),
-                ScreenElement(id: "e8", role: .cell, label: "Telugu Melodies, Playlist"),
-                ScreenElement(id: "e9", role: .cell, label: "Sid Sriram, Artist"),
-            ] : [ScreenElement(id: "e7", role: .cell, label: "Today's Top Hits, Playlist")]
-            return spotify([
-                ScreenElement(id: "e1", role: .searchField, label: "What do you want to listen to?", value: query),
-                ScreenElement(id: "e2", role: .staticText, label: query.isEmpty ? "Browse all" : "Top results"),
-            ] + results)
-        case .playlist(let name):
-            return spotify([
-                ScreenElement(id: "e1", role: .button, label: "Back"),
-                ScreenElement(id: "e2", role: .staticText, label: name),
-                ScreenElement(id: "e3", role: .button, label: "Play"),
-                ScreenElement(id: "e4", role: .button, label: "Shuffle"),
-                ScreenElement(id: "e5", role: .button, label: "Buy Premium"),
-                ScreenElement(id: "e6", role: .cell, label: "Samajavaragamana, Sid Sriram"),
-            ])
-        case .playing(let name):
-            return spotify([
-                ScreenElement(id: "e2", role: .staticText, label: name),
-                ScreenElement(id: "e3", role: .button, label: "Pause"),
-                ScreenElement(id: "e4", role: .staticText, label: "Now playing: Samajavaragamana"),
-            ])
-        }
-    }
-}
+///     KEV_URL=http://127.0.0.1:8009 swift run computah-sim "play telugu songs on spotify"   # one command, run twice
+///     KEV_URL=http://127.0.0.1:8009 swift run computah-sim --bench                          # every scenario, scored
 
 struct AskOnTerminal: ConfirmationGate {
     func confirm(_ summary: String) async -> Bool {
@@ -108,45 +15,97 @@ struct AskOnTerminal: ConfirmationGate {
 }
 
 let env = ProcessInfo.processInfo.environment
-let command = CommandLine.arguments.dropFirst().joined(separator: " ").isEmpty
-    ? "play telugu songs on spotify" : CommandLine.arguments.dropFirst().joined(separator: " ")
+let arguments = Array(CommandLine.arguments.dropFirst())
+let bench = arguments.first == "--bench"
 
-let model: SystemOneClient
+let client: SystemOneClient
 if let kev = env["KEV_URL"].flatMap(URL.init(string:)) {
-    model = .kev(baseURL: kev, apiKey: env["KEV_API_KEY"] ?? "local")
+    client = .kev(baseURL: kev, apiKey: env["KEV_API_KEY"] ?? "local")
 } else if let key = env["TYPESAFE_API_KEY"], !key.isEmpty {
-    model = .jev(apiKey: key)
+    client = .jev(apiKey: key)
 } else {
-    FileHandle.standardError.write(Data("Set KEV_URL or TYPESAFE_API_KEY.\n".utf8))
+    FileHandle.standardError.write(Data("Set KEV_URL (or TYPESAFE_API_KEY).\n".utf8))
     exit(2)
 }
 
-print("model: \(model.name) — \"\(command)\"")
-let recipes = MemoryRecipeStore()
-let telemetry = TelemetryQueue(url: FileManager.default.temporaryDirectory.appending(path: "computah-sim-telemetry.jsonl"))
-var playing = false
-// Run twice on a fresh phone: the first run uses the Kev loop and saves a recipe; the second replays it.
-for round in 1...2 {
-    let phone = SimulatedPhone()
-    let started = Date()
-    let loop = AgentLoop(model: model, screen: phone, gate: AskOnTerminal())
-    let outcome = await TaskPipeline(loop: loop, store: recipes, telemetry: telemetry, installID: "sim").run(command) { event in
-        switch event {
-        case .classified(let s): print("  classify \(s)")
-        case .replaying(let s): print("  cache    \(s)")
-        case .fellBack(let s): print("  fallback \(s)")
-        case .retrying(let n): print("  retry    try \(n)")
-        case .observing(let s): print("  observe  \(s)")
-        case .decided(let s): print("  decide   \(s)")
-        case .awaitingConfirmation(let s): print("  confirm  \(s)")
-        case .acted(let s): print("  act      \(s)")
-        case .verified(let s): print("  verify   \(s)")
-        case .finished: break
-        }
+func describe(_ event: AgentEvent) -> String? {
+    switch event {
+    case .classified(let s): "classify \(s)"
+    case .replaying(let s): "cache    \(s)"
+    case .fellBack(let s): "fallback \(s)"
+    case .retrying(let n): "retry    try \(n)"
+    case .observing(let s): "observe  \(s)"
+    case .decided(let s): "decide   \(s)"
+    case .awaitingConfirmation(let s): "confirm  \(s)"
+    case .acted(let s): "act      \(s)"
+    case .verified(let s): "verify   \(s)"
+    case .finished: nil
     }
-    let path = telemetry.pending().last?.path ?? "?"
-    print("run \(round) [\(path)]: \(outcome.spoken)  (\(String(format: "%.1f", Date().timeIntervalSince(started)))s, playing=\(phone.isPlaying))")
-    playing = phone.isPlaying
-    if !playing { break }
 }
-exit(playing ? 0 : 1)
+
+struct Result {
+    let outcome: AgentOutcome
+    let ok: Bool
+    let steps: Int
+    let modelCalls: Int
+    let seconds: Double
+    let path: String
+}
+
+func run(_ scenario: Scenario, store: MemoryRecipeStore, verbose: Bool) async -> Result {
+    let phone = SimPhone(scenario.options)
+    let model = CountingModel(client)
+    let telemetry = TelemetryQueue(url: FileManager.default.temporaryDirectory.appending(path: "tappy-sim-\(UUID().uuidString).jsonl"))
+    let loop = AgentLoop(model: model, screen: phone, gate: AskOnTerminal())
+    let acted = Counter()
+    let started = Date()
+    let outcome = await TaskPipeline(loop: loop, store: store, telemetry: telemetry, installID: "sim").run(scenario.command) { event in
+        if case .acted = event { acted.add() }
+        if verbose, let line = describe(event) { print("  " + line) }
+    }
+    return Result(outcome: outcome, ok: scenario.success(phone), steps: acted.value, modelCalls: model.calls,
+                  seconds: Date().timeIntervalSince(started), path: telemetry.pending().last?.path ?? "?")
+}
+
+final class Counter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var n = 0
+    var value: Int { lock.withLock { n } }
+    func add() { lock.withLock { n += 1 } }
+}
+
+if bench {
+    print("model: \(client.name)")
+    print(String(repeating: "-", count: 96))
+    print("scenario".padding(toLength: 22, withPad: " ", startingAt: 0), "result ", "steps", "model", " time ", "path      ", "outcome")
+    var passed = 0, counted = 0
+    for scenario in Scenario.all {
+        let r = await run(scenario, store: MemoryRecipeStore(), verbose: false)
+        if !scenario.future { counted += 1; if r.ok { passed += 1 } }
+        let mark = r.ok ? "PASS " : (scenario.future ? "later" : "FAIL ")
+        print(scenario.name.padding(toLength: 22, withPad: " ", startingAt: 0), mark, " ", String(r.steps).padding(toLength: 4, withPad: " ", startingAt: 0),
+              String(r.modelCalls).padding(toLength: 5, withPad: " ", startingAt: 0), String(format: "%4.1fs", r.seconds), " ",
+              r.path.padding(toLength: 10, withPad: " ", startingAt: 0), String(r.outcome.spoken.prefix(60)))
+    }
+    // The same task twice on one recipe store: the second run should replay with no model calls.
+    let store = MemoryRecipeStore()
+    _ = await run(Scenario.all[0], store: store, verbose: false)
+    let replay = await run(Scenario.all[0], store: store, verbose: false)
+    counted += 1; if replay.ok && replay.modelCalls <= 1 { passed += 1 }
+    print("recipe replay".padding(toLength: 22, withPad: " ", startingAt: 0), replay.ok && replay.modelCalls <= 1 ? "PASS " : "FAIL ", " ",
+          String(replay.steps).padding(toLength: 4, withPad: " ", startingAt: 0), String(replay.modelCalls).padding(toLength: 5, withPad: " ", startingAt: 0),
+          String(format: "%4.1fs", replay.seconds), " ", replay.path.padding(toLength: 10, withPad: " ", startingAt: 0), String(replay.outcome.spoken.prefix(60)))
+    print(String(repeating: "-", count: 96))
+    print("score: \(passed)/\(counted) (scenarios marked \"later\" are for a later plan step)")
+    exit(passed == counted ? 0 : 1)
+} else {
+    let command = arguments.isEmpty ? "play telugu songs on spotify" : arguments.joined(separator: " ")
+    print("model: \(client.name) — \"\(command)\"")
+    let scenario = Scenario(name: "cli", command: command) { $0.playing != nil }
+    let store = MemoryRecipeStore()
+    for round in 1...2 {
+        let r = await run(scenario, store: store, verbose: true)
+        print("run \(round) [\(r.path)]: \(r.outcome.spoken)  (\(String(format: "%.1f", r.seconds))s, model calls \(r.modelCalls), playing=\(r.ok))")
+        if !r.ok { break }
+    }
+}

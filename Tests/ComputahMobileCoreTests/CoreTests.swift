@@ -53,16 +53,14 @@ import Testing
     @Test func playsTeluguSongsOnSpotify() async {
         let command = "play telugu songs on spotify"
         let model = ScriptedModel([
-            ["outcome": "not_yet"],     // the playbook searched with no model call
-            ["next": "e7_tap"],         // the model picks among the results only
-            ["outcome": "not_yet"],     // the playbook taps Play, then sees music playing: no more model calls
+            ["next": "e7_tap"],   // the only model question: which result. Search, Play and "done" are the playbook's.
         ])
         let screen = FakeScreen([.home, spotifyResults, spotifyResults, playlist, playlist, nowPlaying])
         let outcome = await AgentLoop(model: model, screen: screen).run(command)
         #expect(outcome == .completed("tap “Play”"))
         #expect(screen.actions == [.openURL(URL(string: "spotify:search:telugu%20songs")!), .tap(elementID: "e7"), .tap(elementID: "e3")])
-        #expect(model.calls.count == 3)
-        #expect(model.calls[2].state["dispatched_action"] == "tap “Top Telugu Hits, Playlist”")
+        #expect(model.calls.count == 1)
+        #expect(model.calls[0].state["verified_progress"] == "open spotify_search for “telugu songs”")
     }
 
     @Test func opensAppFromCatalog() async {
@@ -115,8 +113,9 @@ import Testing
             ["next": "swipe_down"], ["outcome": "no_effect"],
         ])
         let screen = FakeScreen([playlist])
-        #expect(await AgentLoop(model: model, screen: screen, maxMenuItems: 12).run("find more") == .uncertain("Nothing changed after I tried to scroll up."))
-        #expect(screen.actions.count == 2)
+        // The first no-effect step climbs the recovery ladder (go back); a second no-effect step stops.
+        #expect(await AgentLoop(model: model, screen: screen, maxMenuItems: 12).run("find more") == .uncertain("Nothing changed after I tried to go back."))
+        #expect(screen.actions == [.swipe(.up), .back])
     }
 
     @Test func searchLinkNeedsWordsFromTheRequest() async {

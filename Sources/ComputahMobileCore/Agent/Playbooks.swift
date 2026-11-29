@@ -13,7 +13,16 @@ public enum PlaybookStep: Sendable, Equatable {
 /// Code that knows the usual path through a kind of task. A playbook answers only when the screen fits its path;
 /// otherwise it returns nil and the general menu takes over.
 public protocol Playbook: Sendable {
+    /// Whether this request is this playbook's kind of task. An owned task is "done" only when the playbook says so,
+    /// and when the playbook has no step for a screen, recovery runs instead of the general menu.
+    func owns(_ request: ParsedRequest, screen: ScreenSnapshot, catalog: Catalog) -> Bool
     func next(_ request: ParsedRequest, screen: ScreenSnapshot, progress: [String], catalog: Catalog) -> PlaybookStep?
+}
+
+extension Array where Element == any Playbook {
+    func owner(of request: ParsedRequest, screen: ScreenSnapshot, catalog: Catalog) -> (any Playbook)? {
+        first { $0.owns(request, screen: screen, catalog: catalog) }
+    }
 }
 
 public enum Playbooks {
@@ -25,9 +34,13 @@ public struct OpenAppPlaybook: Playbook {
     public init() {}
     static let verbs: Set<String> = ["open", "launch", "start"]
 
+    public func owns(_ request: ParsedRequest, screen: ScreenSnapshot, catalog: Catalog) -> Bool {
+        guard let app = request.app else { return false }
+        return request.query == nil && !request.words.isDisjoint(with: Self.verbs) && app.bundleID != "com.apple.springboard"
+    }
+
     public func next(_ request: ParsedRequest, screen: ScreenSnapshot, progress: [String], catalog: Catalog) -> PlaybookStep? {
-        guard let app = request.app, request.query == nil, !request.words.isDisjoint(with: Self.verbs),
-              app.bundleID != "com.apple.springboard" else { return nil }
+        guard owns(request, screen: screen, catalog: catalog), let app = request.app else { return nil }
         if screen.bundleID == app.bundleID { return .done }
         return .act(ActionMenu.item("open_\(app.bundleID)", "Open \(app.name).", .openApp(bundleID: app.bundleID),
                                     "open \(app.name)", .openApp(bundleID: app.bundleID), 100))
@@ -41,16 +54,27 @@ public struct PlayMediaPlaybook: Playbook {
     /// Media apps and their search links.
     static let links = ["com.spotify.client": "spotify_search", "com.google.ios.youtube": "youtube_search", "com.apple.Music": "music_search"]
 
+    /// The media app this request is for: the named one, or the media app in front.
+    func app(for request: ParsedRequest, screen: ScreenSnapshot) -> String? {
+        let appID = request.app?.bundleID ?? (Self.links[screen.bundleID] != nil ? screen.bundleID : nil)
+        return appID.flatMap { Self.links[$0] != nil ? $0 : nil }
+    }
+
+    public func owns(_ request: ParsedRequest, screen: ScreenSnapshot, catalog: Catalog) -> Bool {
+        !request.words.isDisjoint(with: Self.verbs) && request.query != nil && app(for: request, screen: screen) != nil
+    }
+
     public func next(_ request: ParsedRequest, screen: ScreenSnapshot, progress: [String], catalog: Catalog) -> PlaybookStep? {
-        guard !request.words.isDisjoint(with: Self.verbs), let query = request.query else { return nil }
-        // The named app, or the media app already in front.
-        guard let appID = request.app?.bundleID ?? (Self.links[screen.bundleID] != nil ? screen.bundleID : nil),
-              let linkID = Self.links[appID], let link = catalog.links.first(where: { $0.id == linkID }),
-              let url = link.url(value: query) else { return nil }
+        guard owns(request, screen: screen, catalog: catalog), let query = request.query,
+              let appID = app(for: request, screen: screen), let linkID = Self.links[appID],
+              let link = catalog.links.first(where: { $0.id == linkID }), let url = link.url(value: query) else { return nil }
 
         if screen.bundleID == appID && Self.isPlaying(screen) { return .done }
         let search = ActionMenu.linkItem(link, url, query, catalog, score: 100)
-        let searched = progress.contains(search.summary)
+        // Searched, and the app was not reopened since (recovery may restart the app at its start screen).
+        let appName = catalog.apps.first { $0.bundleID == appID }?.name ?? appID
+        let searched = progress.lastIndex(where: { $0 == search.summary })
+            .map { i in !progress[(i + 1)...].contains("open \(appName)") } ?? false
         guard screen.bundleID == appID, searched else { return searched ? nil : .act(search) }
 
         let offered = screen.elements.filter(SafetyPolicy.isOffered)
@@ -61,7 +85,8 @@ public struct PlayMediaPlaybook: Playbook {
         }
         // A results list: the model picks among the few results that share the most words with the request.
         let words = Set(query.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init))
-        let results = offered.filter { $0.role == .cell && !$0.label.isEmpty }
+        // Results already opened (a dead end we came back from) are not offered again.
+        let results = offered.filter { $0.role == .cell && !$0.label.isEmpty && !progress.contains("tap “\($0.label)”") }
         guard !results.isEmpty else { return nil }
         let ranked = results.enumerated().sorted { a, b in
             let (sa, sb) = (Self.overlap(a.element.label, words), Self.overlap(b.element.label, words))

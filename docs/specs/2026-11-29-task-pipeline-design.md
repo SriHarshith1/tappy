@@ -164,6 +164,22 @@ Live result (Kev 0.8B on the Mac, simulated phone): "play telugu songs on spotif
 questions; the second run replays the recipe with no model call (0.0 s). The simulator only models Spotify, so
 other apps are not tested yet.
 
+## Revision: recovery ladder and the simulator benchmark (2026-11-29)
+
+- **Ownership**: a playbook declares the requests it owns (`owns`). For an owned task only the playbook decides "done"
+  (no model verify), and when it has no step for a screen, the recovery ladder runs instead of the general menu.
+- **Recovery ladder** (`Agent/Recovery.swift`), all code, also used after any no-effect step:
+  1. close a pop-up: buttons labelled not now / no thanks / maybe later / later / skip / close / dismiss
+     ("Cancel" is excluded: in search bars it clears the search);
+  2. scroll down; 3. go back one screen; 4. reopen the app at its start screen; then stop with a clear reason.
+  At most 4 recovery steps per task. Whether a rung helped shows in the next decide. Pop-up taps never go into recipes.
+- **Agreement rule, tiered**: on a playbook's list, `none_here` yields to the model's best item when it leads by under
+  0.1, or under 0.2 when code also ranked that item first (two signals agree).
+- **Benchmark**: `KEV_URL=… swift run computah-sim --bench` runs scenarios on a simulated phone (Spotify playlist and
+  artist pages, a "Try Premium" pop-up, a Play button below the fold, YouTube, Settings) and a recipe replay check.
+  Kev 0.8B result: **7/7** (each task 0.0–0.3 s, at most 2 model calls; the replay needs only the classifier call).
+  The "two steps" scenario is for the sub-goal step and currently ends with a false "Done" after the first part.
+
 ## Events
 
 New `AgentEvent` cases: `classified(String)`, `replaying(String)`, `fellBack(String)`, `retrying(Int)`. The app's event list shows them.
