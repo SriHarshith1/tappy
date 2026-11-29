@@ -88,7 +88,7 @@ public struct ChatPlanner: Planner {
     {"steps": ["search the web for trains from Pune to Goa this weekend", "search the web for hotels in Goa this weekend", "ask the user to confirm which train and hotel to book"]}
     """
 
-    func prompt(goal: String, context: PlanContext) -> [[String: String]] {
+    public func prompt(goal: String, context: PlanContext) -> [[String: String]] {
         var user = "Goal: \(goal)"
         if !context.screen.isEmpty { user += "\nApp in front now: \(context.screen)" }
         if !context.done.isEmpty { user += "\nAlready done: " + context.done.map { "“\($0)”" }.joined(separator: ", ") }

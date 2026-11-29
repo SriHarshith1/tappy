@@ -88,6 +88,23 @@ Open source only: speech is [OpenAI Whisper](https://github.com/openai/whisper) 
 [Kev 0.8B](https://github.com/jaredpalmer/kev) (Apache 2.0). Nothing leaves the Mac. Recipes, lessons and the telemetry
 queue live in `~/Library/Application Support/Tappy`.
 
+## Planner and distillation
+
+Open-ended requests ("find something relaxing to study with", "plan my trip …") go to a local planner,
+**Qwen3.5-4B** (4-bit MLX, Apache 2.0), served by `mlx_lm.server` on port 8011 (the Mac app's **Start planner**).
+It writes Tappy commands; the executor runs them and asks it to replan when a step fails.
+
+To make a phone-sized planner, distill the 4B into **Qwen3.5-0.8B**:
+
+1. `python3 scripts/planner-goals.py` → varied training goals and held-out goals.
+2. With the 4B running: `PLANNER_URL=http://127.0.0.1:8011 swift run -c release computah-sim --plan-file build/planner-data/goals-train.jsonl --out build/planner-data/teacher-train.jsonl`
+   (and the same for `goals-eval`).
+3. `python3 scripts/planner-dataset.py build/planner-data/teacher-train.jsonl` → checked LoRA data.
+4. Train in Google Colab (T4): open `training/planner-distill-colab.ipynb`, upload `build/planner-data/colab/tappy-planner-data.zip`.
+5. `scripts/import-planner.sh ~/Downloads/tappy-planner-0.8b.zip` → 4-bit MLX model, then serve and benchmark it.
+
+Training on a 16 GB Mac works with `mlx_lm.lora` but makes the laptop slow for over an hour, so Colab is the default.
+
 ## Setup
 
 You need a Mac with Xcode 26+, an iPhone on iOS 26+, and an Apple ID.

@@ -34,6 +34,30 @@ let planner: ChatPlanner? = env["PLANNER_URL"].flatMap(URL.init(string:)).map {
     ChatPlanner(baseURL: $0, model: env["PLANNER_MODEL"] ?? "mlx-community/Qwen3.5-4B-4bit")
 }
 
+if arguments.first == "--plan-file", arguments.count >= 4, arguments[2] == "--out" {
+    // Teacher run for distillation: computah-sim --plan-file goals.jsonl --out plans.jsonl
+    // Each line keeps the exact production prompt plus the plan, ready for mlx_lm.lora.
+    guard let planner else { print("Set PLANNER_URL."); exit(2) }
+    let lines = ((try? String(contentsOfFile: arguments[1], encoding: .utf8)) ?? "").split(separator: "\n")
+    let out = FileManager.default.createFile(atPath: arguments[3], contents: nil) ? FileHandle(forWritingAtPath: arguments[3]) : nil
+    var ok = 0, failed = 0
+    let started = Date()
+    for line in lines {
+        guard let row = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: String], let goal = row["goal"] else { continue }
+        let context = PlanContext(apps: Catalog.standard.apps.map(\.name), screen: "Home Screen")
+        do {
+            let plan = try await planner.plan(goal: goal, context: context)
+            let answer = String(decoding: try JSONSerialization.data(withJSONObject: ["steps": plan.steps]), as: UTF8.self)
+            let record: [String: Any] = ["goal": goal, "category": row["category"] ?? "", "steps": plan.steps,
+                                         "messages": planner.prompt(goal: goal, context: context) + [["role": "assistant", "content": answer]]]
+            out?.write(try JSONSerialization.data(withJSONObject: record) + Data("\n".utf8))
+            ok += 1
+        } catch { failed += 1 }
+    }
+    print("planned \(ok), failed \(failed) in \(Int(Date().timeIntervalSince(started))) s")
+    exit(0)
+}
+
 if arguments.first == "--plan" {
     // Just the plan: computah-sim --plan "find something relaxing to study with"
     guard let planner else { print("Set PLANNER_URL."); exit(2) }
