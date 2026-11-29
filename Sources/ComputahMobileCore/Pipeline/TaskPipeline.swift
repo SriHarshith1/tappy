@@ -105,8 +105,9 @@ public struct TaskPipeline: AgentRunner {
                     store?.save(Recipe.make(command: command, steps: run.steps, taskClass: taskClass))
                 }
                 return outcome
-            case .uncertain:
+            case .uncertain(let reason):
                 if Task.isCancelled { return .cancelled }
+                events(.verified("unsure: \(reason)"))
                 continue
             case .declined, .cancelled, .failed:
                 return outcome

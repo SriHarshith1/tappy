@@ -17,10 +17,13 @@ public struct LinkTemplate: Sendable, Equatable, Codable {
     public let id: String
     public let summary: String
     public let template: String
-    public init(_ id: String, _ summary: String, _ template: String) {
+    /// The app this link opens, so the menu can say "Search Spotify for …".
+    public var appID: String?
+    public init(_ id: String, _ summary: String, _ template: String, app appID: String? = nil) {
         self.id = id
         self.summary = summary
         self.template = template
+        self.appID = appID
     }
 
     public var takesValue: Bool { template.contains("{q}") }
@@ -66,13 +69,13 @@ public struct Catalog: Sendable, Equatable, Codable {
         AppEntry("com.google.Maps", "Google Maps"),
         AppEntry("com.netflix.Netflix", "Netflix"),
     ], links: [
-        LinkTemplate("spotify_search", "Open Spotify search results for words from the request.", "spotify:search:{q}"),
-        LinkTemplate("youtube_search", "Open YouTube search results for words from the request.", "youtube://results?search_query={q}"),
-        LinkTemplate("music_search", "Open Apple Music search for words from the request.", "music://music.apple.com/search?term={q}"),
-        LinkTemplate("maps_search", "Search Apple Maps for a place from the request.", "maps://?q={q}"),
-        LinkTemplate("maps_directions", "Start Apple Maps directions to a place from the request.", "maps://?daddr={q}"),
-        LinkTemplate("web_search", "Search the web in Safari for words from the request.", "https://duckduckgo.com/?q={q}"),
-        LinkTemplate("run_shortcut", "Run the user's Shortcut whose name is in the request.", "shortcuts://run-shortcut?name={q}"),
-        LinkTemplate("sms_compose", "Start a new text message with a body from the request.", "sms:&body={q}"),
+        LinkTemplate("spotify_search", "Open Spotify search results for words from the request.", "spotify:search:{q}", app: "com.spotify.client"),
+        LinkTemplate("youtube_search", "Open YouTube search results for words from the request.", "youtube://results?search_query={q}", app: "com.google.ios.youtube"),
+        LinkTemplate("music_search", "Open Apple Music search for words from the request.", "music://music.apple.com/search?term={q}", app: "com.apple.Music"),
+        LinkTemplate("maps_search", "Search Apple Maps for a place from the request.", "maps://?q={q}", app: "com.apple.Maps"),
+        LinkTemplate("maps_directions", "Start Apple Maps directions to a place from the request.", "maps://?daddr={q}", app: "com.apple.Maps"),
+        LinkTemplate("web_search", "Search the web in Safari for words from the request.", "https://duckduckgo.com/?q={q}", app: "com.apple.mobilesafari"),
+        LinkTemplate("run_shortcut", "Run the user's Shortcut whose name is in the request.", "shortcuts://run-shortcut?name={q}", app: "com.apple.shortcuts"),
+        LinkTemplate("sms_compose", "Start a new text message with a body from the request.", "sms:&body={q}", app: "com.apple.MobileSMS"),
     ])
 }

@@ -103,15 +103,27 @@ public struct SystemOneClient: ChoiceModel {
 
     // MARK: Wire
 
+    /// Writes the body with options in the caller's order and `none_here` last. Small models are sensitive to option
+    /// order (a live Kev 0.8B run picked `none_here` when sorted keys put it second), so the order is never alphabetical.
     func encode(state: [String: String], questions: [ChoiceQuestion]) throws -> Data {
-        var wireQuestions: [String: Any] = [:]
-        for question in questions {
-            var criteria = Dictionary(uniqueKeysWithValues: question.options.map { ($0.id, $0.description) })
-            criteria[Self.noneID] = question.noneDescription
-            wireQuestions[question.key] = ["type": "choice", "instructions": question.instructions, "criteria": criteria]
+        func string(_ s: String) throws -> String {
+            String(decoding: try JSONSerialization.data(withJSONObject: s, options: [.fragmentsAllowed]), as: UTF8.self)
         }
-        let body: [String: Any] = ["model": model, "state": state, "questions": wireQuestions]
-        return try JSONSerialization.data(withJSONObject: body, options: [.sortedKeys])
+        func object(_ pairs: [(String, String)]) throws -> String {
+            "{" + (try pairs.map { "\(try string($0.0)):\($0.1)" }).joined(separator: ",") + "}"
+        }
+        // The goal first, then what happened, then the screen: Kev 0.8B answered "none" when the scene came first.
+        let priority = ["original_request", "request", "verified_progress", "dispatched_action", "observed_scene", "scene_before", "scene_after"]
+        let rank = { (key: String) in priority.firstIndex(of: key) ?? priority.count }
+        let stateJSON = try object(state.sorted { (rank($0.key), $0.key) < (rank($1.key), $1.key) }.map { ($0.key, try string($0.value)) })
+        let questionsJSON = try object(questions.map { question in
+            let criteria = try object(question.options.map { ($0.id, try string($0.description)) }
+                                      + [(Self.noneID, try string(question.noneDescription))])
+            return (question.key, try object([("type", try string("choice")), ("instructions", try string(question.instructions)),
+                                              ("criteria", criteria)]))
+        })
+        let body = try object([("model", try string(model)), ("state", stateJSON), ("questions", questionsJSON)])
+        return Data(body.utf8)
     }
 
     static func decode(_ data: Data, questions: [ChoiceQuestion]) throws -> [String: ChoiceAnswer] {
@@ -126,10 +138,11 @@ public struct SystemOneClient: ChoiceModel {
             }
             let confidence = (answer["confidence"] as? Double) ?? 0
             guard (0...1).contains(confidence) else { throw ChoiceModelError.invalid("Confidence out of range for \(question.key).") }
+            let probabilities = ((answer["probabilities"] as? [String: Any]) ?? [:]).compactMapValues { ($0 as? NSNumber)?.doubleValue }
             if choice == noneID {
-                result[question.key] = ChoiceAnswer(choice: nil, confidence: confidence)
+                result[question.key] = ChoiceAnswer(choice: nil, confidence: confidence, probabilities: probabilities)
             } else if question.options.contains(where: { $0.id == choice }) {
-                result[question.key] = ChoiceAnswer(choice: choice, confidence: confidence)
+                result[question.key] = ChoiceAnswer(choice: choice, confidence: confidence, probabilities: probabilities)
             } else {
                 // Code accepts only offered IDs; anything else is a protocol violation, not an action.
                 throw ChoiceModelError.invalid("Jev answered \(question.key) with an unoffered ID.")

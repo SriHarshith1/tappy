@@ -117,6 +117,32 @@ Backend (decision: Supabase table), in `supabase/telemetry.sql`:
 - View `public.telemetry_failures` (`security_invoker`, no anon grant) lists failed runs for new eval cases.
 - Known risk: the publishable key ships in the app, so anyone can insert rows that pass the checks. If spam appears, move the insert behind an Edge Function with rate limits.
 
+## Revision: the decide step is a menu (2026-11-29, after a live Kev 0.8B run)
+
+A live run showed that Kev 0.8B cannot answer the original six questions at once (route, action, app, link,
+value start, value end). It answered "none" to the abstract route question and picked the app name as the search words.
+
+The decide step now works like this:
+
+1. **Code parses the request** (`ParsedRequest`): the app it names (catalog names and aliases) and the search words
+   (the request minus the command word, the app name and filler words): "play telugu songs on spotify" → Spotify,
+   "telugu songs".
+2. **Code builds a menu** (`ActionMenu`) of at most 8 concrete next steps plus "done": "Search Spotify for “telugu songs”",
+   "Open Spotify", "Tap the cell “Top Telugu Hits”" … ranked by simple rules (named app, shared words with the request,
+   search controls only until the search words are used). A step that already worked is not offered again.
+3. **The model answers one question**: which item. The answer maps straight to an action.
+4. **Agreement rule**: if the model picks `none_here` by less than 0.1 and its best real item is the code's top item,
+   the loop takes that item. Risky items still go through the gate.
+5. **The screen overrules verify**: a visible change is progress; an unchanged screen is no effect.
+6. **Wire order**: the client sends options in menu order with `none_here` last, and the request before the screen.
+   Kev 0.8B answered "none" when keys were sorted alphabetically.
+7. **Classifier**: "unsure" now means the top answer leads the runner-up by less than 0.1 (`ChoiceAnswer.margin`),
+   because small models report low absolute numbers.
+
+Live result (Kev 0.8B, simulated phone, "play telugu songs on spotify"): it searches Spotify correctly, and once it
+tapped a Telugu playlist. On the results and playlist screens its top pick is only about 0.2 among 9 items, so it is
+not reliable inside apps yet. Next: compare models (Apple Foundation Models, TinyJev 0.6B) on the same tasks.
+
 ## Events
 
 New `AgentEvent` cases: `classified(String)`, `replaying(String)`, `fellBack(String)`, `retrying(Int)`. The app's event list shows them.

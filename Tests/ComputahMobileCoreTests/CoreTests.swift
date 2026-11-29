@@ -34,7 +34,7 @@ import Testing
 @Suite struct SafetyTests {
     @Test func secureAndHiddenElementsAreNeverOffered() {
         let loop = AgentLoop(model: FailingModel(), screen: FakeScreen([spotifyResults]))
-        let ids = loop.actionOptions(spotifyResults).map(\.id)
+        let ids = loop.menu(for: "play rain sounds", screen: spotifyResults, progress: []).map(\.id)
         #expect(!ids.contains { $0.hasPrefix("e11_") || $0.hasPrefix("e12_") })
         #expect(ids.contains("e1_type") && ids.contains("e7_tap") && ids.contains("swipe_up"))
     }
@@ -53,11 +53,11 @@ import Testing
     @Test func playsTeluguSongsOnSpotify() async {
         let command = "play telugu songs on spotify"
         let model = ScriptedModel([
-            ["route": "open_link", "link": "spotify_search", "value_start": "t1", "value_end": "t2"],
+            ["next": "link_spotify_search"],
             ["outcome": "progress"],
-            ["route": "screen_action", "action": "e7_tap"],
+            ["next": "e7_tap"],
             ["outcome": "progress"],
-            ["route": "screen_action", "action": "e3_tap"],
+            ["next": "e3_tap"],
             ["outcome": "complete"],
         ])
         let screen = FakeScreen([.home, spotifyResults, spotifyResults, playlist, playlist, playlist])
@@ -68,14 +68,14 @@ import Testing
     }
 
     @Test func opensAppFromCatalog() async {
-        let model = ScriptedModel([["route": "open_app", "app": "com.apple.Preferences"], ["outcome": "complete"]])
+        let model = ScriptedModel([["next": "open_com.apple.Preferences"], ["outcome": "complete"]])
         let screen = FakeScreen([.home])
         #expect(await AgentLoop(model: model, screen: screen).run("open settings") == .completed("open Settings"))
         #expect(screen.actions == [.openApp(bundleID: "com.apple.Preferences")])
     }
 
     @Test func typesExtractedTextIntoField() async {
-        let model = ScriptedModel([["route": "screen_action", "action": "e1_type", "value_start": "t1", "value_end": "t2"], ["outcome": "complete"]])
+        let model = ScriptedModel([["next": "e1_type"], ["outcome": "complete"]])
         let screen = FakeScreen([spotifyResults])
         _ = await AgentLoop(model: model, screen: screen).run("search ilaiyaraaja hits")
         #expect(screen.actions == [.type(elementID: "e1", text: "ilaiyaraaja hits")])
@@ -83,14 +83,14 @@ import Testing
 
     @Test func abstentionStopsWithoutActing() async {
         let screen = FakeScreen([spotifyResults])
-        let outcome = await AgentLoop(model: ScriptedModel([["route": nil]]), screen: screen).run("do something")
+        let outcome = await AgentLoop(model: ScriptedModel([["next": nil]]), screen: screen).run("do something")
         #expect(outcome == .uncertain("I wasn't sure what to do next."))
         #expect(screen.actions.isEmpty)
     }
 
     @Test func declinedConfirmationSendsNothing() async {
         let screen = FakeScreen([playlist])
-        let model = ScriptedModel([["route": "screen_action", "action": "e5_tap"]])
+        let model = ScriptedModel([["next": "e5_tap"]])
         let outcome = await AgentLoop(model: model, screen: screen, gate: Gate(answer: false)).run("get premium")
         #expect(outcome == .declined("tap “Buy Premium”"))
         #expect(screen.actions.isEmpty)
@@ -98,42 +98,44 @@ import Testing
 
     @Test func approvedConfirmationActs() async {
         let screen = FakeScreen([playlist])
-        let model = ScriptedModel([["route": "screen_action", "action": "e5_tap"], ["outcome": "complete"]])
+        let model = ScriptedModel([["next": "e5_tap"], ["outcome": "complete"]])
         #expect(await AgentLoop(model: model, screen: screen, gate: Gate(answer: true)).run("get premium") == .completed("tap “Buy Premium”"))
         #expect(screen.actions == [.tap(elementID: "e5")])
     }
 
     @Test func hallucinatedElementIsRejected() async {
         let screen = FakeScreen([playlist])
-        let model = ScriptedModel([["route": "screen_action", "action": "e11_tap"]])
-        #expect(await AgentLoop(model: model, screen: screen).run("x") == .uncertain("That control is gone."))
+        let model = ScriptedModel([["next": "e11_tap"]])
+        #expect(await AgentLoop(model: model, screen: screen).run("x") == .uncertain("That option is not on the menu."))
         #expect(screen.actions.isEmpty)
     }
 
     @Test func repeatedNoEffectStops() async {
         let model = ScriptedModel([
-            ["route": "screen_action", "action": "swipe_up"], ["outcome": "no_effect"],
-            ["route": "screen_action", "action": "swipe_up"], ["outcome": "no_effect"],
+            ["next": "swipe_up"], ["outcome": "no_effect"],
+            ["next": "swipe_down"], ["outcome": "no_effect"],
         ])
         let screen = FakeScreen([playlist])
-        #expect(await AgentLoop(model: model, screen: screen).run("find more") == .uncertain("Nothing changed after I tried to scroll down."))
+        #expect(await AgentLoop(model: model, screen: screen).run("find more") == .uncertain("Nothing changed after I tried to scroll up."))
         #expect(screen.actions.count == 2)
     }
 
-    @Test func linkWithoutValueAbstains() async {
-        let model = ScriptedModel([["route": "open_link", "link": "spotify_search"]])
-        #expect(await AgentLoop(model: model, screen: FakeScreen([.home])).run("spotify") == .uncertain("spotify_search needs words from the request."))
+    @Test func searchLinkNeedsWordsFromTheRequest() async {
+        let model = ScriptedModel([["next": "link_spotify_search"]])
+        #expect(await AgentLoop(model: model, screen: FakeScreen([.home])).run("spotify") == .uncertain("That option is not on the menu."))
     }
 
     @Test func stepBudgetStops() async {
-        let script = Array(repeating: [["route": "screen_action", "action": "swipe_up"], ["outcome": "progress"]], count: 3).flatMap { $0 }
-        let loop = AgentLoop(model: ScriptedModel(script), screen: FakeScreen([playlist]), maxSteps: 3)
+        let script: [[String: String?]] = [["next": "swipe_up"], ["outcome": "progress"], ["next": "swipe_down"], ["outcome": "progress"],
+                                           ["next": "back"], ["outcome": "progress"]]
+        let screens = Array(repeating: [playlist, spotifyResults], count: 4).flatMap { $0 }
+        let loop = AgentLoop(model: ScriptedModel(script), screen: FakeScreen(screens), maxSteps: 3)
         #expect(await loop.run("keep going") == .uncertain("I ran out of steps after 3 tries."))
     }
 
     @Test func cancellationStopsBeforeActing() async {
         let screen = FakeScreen([playlist])
-        let loop = AgentLoop(model: ScriptedModel([["route": "screen_action", "action": "swipe_up"]]), screen: screen)
+        let loop = AgentLoop(model: ScriptedModel([["next": "swipe_up"]]), screen: screen)
         let task = Task { await loop.run("scroll") }
         task.cancel()
         #expect(await task.value == .cancelled)
@@ -231,7 +233,7 @@ import Testing
 
     @Test func runReportsOutcomeAndSpeaks() async throws {
         let spoken = SpokenLog()
-        let svc = service([["route": "open_app", "app": "com.spotify.client"], ["outcome": "complete"]], screens: [.home], spoken: spoken)
+        let svc = service([["next": "open_com.spotify.client"], ["outcome": "complete"]], screens: [.home], spoken: spoken)
         let router = HandsRouter(service: svc, token: Self.token)
         let response = await router.handle(method: "POST", path: "/run", headers: [HandsRouter.tokenHeader: Self.token],
                                            body: Data(#"{"command":"open spotify"}"#.utf8))
@@ -245,7 +247,7 @@ import Testing
 
     @Test func confirmationViaRouterApproves() async throws {
         let spoken = SpokenLog()
-        let svc = service([["route": "screen_action", "action": "e5_tap"], ["outcome": "complete"]], screens: [playlist], spoken: spoken)
+        let svc = service([["next": "e5_tap"], ["outcome": "complete"]], screens: [playlist], spoken: spoken)
         let router = HandsRouter(service: svc, token: Self.token)
         let auth = [HandsRouter.tokenHeader: Self.token]
         _ = await router.handle(method: "POST", path: "/run", headers: auth, body: Data(#"{"command":"get premium"}"#.utf8))
@@ -258,14 +260,14 @@ import Testing
     }
 
     @Test func unansweredConfirmationExpires() async {
-        let svc = service([["route": "screen_action", "action": "e5_tap"]], screens: [playlist], timeout: .milliseconds(50))
+        let svc = service([["next": "e5_tap"]], screens: [playlist], timeout: .milliseconds(50))
         try? await svc.run("get premium")
         await svc.wait()
         #expect(await svc.current().outcome == .declined("tap “Buy Premium”"))
     }
 
     @Test func newCommandCancelsOld() async throws {
-        let svc = service([["route": "screen_action", "action": "e5_tap"]], screens: [playlist])
+        let svc = service([["next": "e5_tap"]], screens: [playlist])
         try await svc.run("get premium")
         for _ in 0..<200 where await svc.current().pendingConfirmation == nil { try await Task.sleep(for: .milliseconds(10)) }
         await svc.cancel()

@@ -89,7 +89,8 @@ func tempURL(_ name: String) -> URL {
     }
 
     @Test func lowConfidenceGoesToReview() async {
-        #expect(await TaskClassifier(model: FixedModel(choice: "safe", confidence: 0.4)).classify("open my notes") == .needsReview)
+        #expect(await TaskClassifier(model: FixedModel(choice: "safe", confidence: 0.05)).classify("open my notes") == .needsReview)
+        #expect(await TaskClassifier(model: FixedModel(choice: "safe", confidence: 0.3)).classify("open my notes") == .safe)
     }
 
     @Test func modelFailureKeepsRules() async {
@@ -97,40 +98,93 @@ func tempURL(_ name: String) -> URL {
     }
 }
 
-@Suite struct ImpliedRouteTests {
-    @Test func abstainedRouteFollowsTheNamedApp() async {
-        let model = ScriptedModel([["route": nil, "app": "com.spotify.client"], ["outcome": "complete"]])
-        let screen = FakeScreen([.home])
-        #expect(await AgentLoop(model: model, screen: screen).run("open spotify") == .completed("open Spotify"))
-        #expect(screen.actions == [.openApp(bundleID: "com.spotify.client")])
+@Suite struct MenuTests {
+    @Test func parserFindsAppAndSearchWords() {
+        let p = { (text: String) in ParsedRequest(text, catalog: .standard) }
+        #expect(p("play telugu songs on spotify").app?.name == "Spotify")
+        #expect(p("play telugu songs on spotify").query == "telugu songs")
+        #expect(p("search YouTube for lofi beats").query == "lofi beats")
+        #expect(p("type hello into notes").app?.name == "Notes")
+        #expect(p("type hello into notes").query == "hello")
+        #expect(p("open settings").query == nil)
+        #expect(p("play \"Naatu Naatu\" on apple music").app?.name == "Music")
+        #expect(p("play \"Naatu Naatu\" on apple music").query == "Naatu Naatu")
     }
 
-    @Test func abstainedRouteFollowsAChosenScreenAction() async {
-        let model = ScriptedModel([["route": nil, "app": "com.spotify.client", "action": "e3_tap"], ["outcome": "complete"]])
-        let screen = FakeScreen([playlist])
-        #expect(await AgentLoop(model: model, screen: screen).run("play it") == .completed("tap “Play”"))
+    @Test func homeScreenMenuPutsTheSearchLinkFirst() {
+        let loop = AgentLoop(model: FailingModel(), screen: FakeScreen([.home]))
+        let ids = loop.menu(for: "play telugu songs on spotify", screen: .home, progress: []).map(\.id)
+        #expect(Array(ids.prefix(2)) == ["link_spotify_search", "open_com.spotify.client"])
+        #expect(!ids.contains(ActionMenu.doneID), "done is offered only after progress")
     }
 
-    @Test func openedAppCountsAsProgressEvenIfVerifyDisagrees() async {
+    @Test func screenMenuRanksMatchingElementsHigher() {
+        let loop = AgentLoop(model: FailingModel(), screen: FakeScreen([spotifyResults]))
+        let menu = loop.menu(for: "play top telugu hits", screen: spotifyResults, progress: ["open Spotify"])
+        #expect(menu.first?.id == "e7_tap")
+        #expect(menu.last?.id == ActionMenu.doneID)
+        #expect(menu.count <= 13)
+    }
+
+    @Test func visibleChangeCountsAsProgressEvenIfVerifyDisagrees() async {
         let spotifyHome = ScreenSnapshot(bundleID: "com.spotify.client", appName: "Spotify", elements: [])
-        let model = ScriptedModel([["route": "open_app", "app": "com.spotify.client"], ["outcome": "no_effect"], ["route": nil]])
+        let model = ScriptedModel([["next": "open_com.spotify.client"], ["outcome": "no_effect"], ["next": nil]])
         let screen = FakeScreen([.home, spotifyHome])
         _ = await AgentLoop(model: model, screen: screen).run("open spotify")
         #expect(model.calls.last?.state["verified_progress"] == "open Spotify")
     }
 
-    @Test func abstainedRouteWithNothingConcreteStillStops() async {
-        let screen = FakeScreen([.home])
-        let model = ScriptedModel([["route": nil, "app": "com.apple.springboard"]])
-        #expect(await AgentLoop(model: model, screen: screen).run("x") == .uncertain("I wasn't sure what to do next."))
-        #expect(screen.actions.isEmpty)
+    @Test func aStepThatWorkedIsNotOfferedAgain() {
+        let loop = AgentLoop(model: FailingModel(), screen: FakeScreen([spotifyResults]))
+        let ids = loop.menu(for: "play telugu songs on spotify", screen: spotifyResults,
+                            progress: ["open spotify_search for “telugu songs”"]).map(\.id)
+        #expect(!ids.contains("link_spotify_search"))
+        #expect(ids.contains("e7_tap"))
     }
 
-    @Test func riskyImpliedActionStillAsks() async {
-        let model = ScriptedModel([["route": nil, "action": "e5_tap"]])
+    @Test func unchangedScreenIsNoEffectEvenIfVerifySaysProgress() async {
+        let model = ScriptedModel([["next": "swipe_up"], ["outcome": "progress"], ["next": "swipe_down"], ["outcome": "progress"]])
+        let screen = FakeScreen([playlist])
+        #expect(await AgentLoop(model: model, screen: screen).run("find more") == .uncertain("Nothing changed after I tried to scroll up."))
+    }
+
+    @Test func riskyMenuPickStillAsks() async {
+        let model = ScriptedModel([["next": "e5_tap"]])
         let screen = FakeScreen([playlist])
         #expect(await AgentLoop(model: model, screen: screen, gate: Gate(answer: false)).run("get premium") == .declined("tap “Buy Premium”"))
         #expect(screen.actions.isEmpty)
+    }
+
+    @Test func wireKeepsMenuOrderWithNoneLast() throws {
+        let client = SystemOneClient.kev(baseURL: URL(string: "http://127.0.0.1:8009")!)
+        let q = ChoiceQuestion(key: "next", instructions: "Pick “one”.", options: [ChoiceOption("zeta", "Z \"quoted\""), ChoiceOption("alpha", "A")])
+        let body = String(decoding: try client.encode(state: ["b": "2", "a": "1\n"], questions: [q]), as: UTF8.self)
+        let z = try #require(body.range(of: "\"zeta\"")), a = try #require(body.range(of: "\"alpha\"")), n = try #require(body.range(of: "\"none_here\""))
+        #expect(z.lowerBound < a.lowerBound && a.lowerBound < n.lowerBound)
+        let ordered = String(decoding: try client.encode(state: ["observed_scene": "s", "verified_progress": "p", "original_request": "r"], questions: [q]), as: UTF8.self)
+        let r = try #require(ordered.range(of: "original_request")), p = try #require(ordered.range(of: "verified_progress")),
+            s = try #require(ordered.range(of: "observed_scene"))
+        #expect(r.lowerBound < p.lowerBound && p.lowerBound < s.lowerBound, "the goal comes before the screen")
+        let parsed = try #require(try JSONSerialization.jsonObject(with: Data(body.utf8)) as? [String: Any])
+        #expect((parsed["state"] as? [String: String])?["a"] == "1\n")
+        #expect(((parsed["questions"] as? [String: Any])?["next"] as? [String: Any])?["instructions"] as? String == "Pick “one”.")
+    }
+
+    @Test func closeNoneYieldsToTheItemCodeAndModelAgreeOn() {
+        let items = AgentLoop(model: FailingModel(), screen: FakeScreen([playlist]))
+            .menu(for: "play telugu songs", screen: playlist, progress: ["tap “Telugu Melodies, Playlist”"])
+        #expect(items.first?.id == "e3_tap")
+        let close = ChoiceAnswer(choice: nil, confidence: 0.03, probabilities: ["none_here": 0.18, "e3_tap": 0.15, "done": 0.1])
+        #expect(AgentLoop.agreedPick(close, items: items) == "e3_tap")
+        let clear = ChoiceAnswer(choice: nil, confidence: 0.5, probabilities: ["none_here": 0.6, "e3_tap": 0.2])
+        #expect(AgentLoop.agreedPick(clear, items: items) == nil, "a clear none stays none")
+        let disagree = ChoiceAnswer(choice: nil, confidence: 0.03, probabilities: ["none_here": 0.18, "e4_tap": 0.16, "e3_tap": 0.1])
+        #expect(AgentLoop.agreedPick(disagree, items: items) == nil, "the model's best is not the code's top item")
+    }
+
+    @Test func probabilitiesGiveARelativeMargin() {
+        #expect(abs(ChoiceAnswer(choice: "a", confidence: 0.1, probabilities: ["a": 0.4, "b": 0.17, "none_here": 0.1]).margin - 0.23) < 1e-9)
+        #expect(ChoiceAnswer(choice: "a", confidence: 0.7).margin == 0.7)
     }
 }
 
@@ -153,9 +207,9 @@ func tempURL(_ name: String) -> URL {
 
     @Test func missRunsKevAndSavesRecipe() async {
         let model = ScriptedModel([
-            ["route": "open_link", "link": "spotify_search", "value_start": "t1", "value_end": "t2"], ["outcome": "progress"],
-            ["route": "screen_action", "action": "e7_tap"], ["outcome": "progress"],
-            ["route": "screen_action", "action": "e3_tap"], ["outcome": "complete"],
+            ["next": "link_spotify_search"], ["outcome": "progress"],
+            ["next": "e7_tap"], ["outcome": "progress"],
+            ["next": "e3_tap"], ["outcome": "complete"],
         ])
         let store = MemoryRecipeStore(), telemetry = MemoryTelemetry()
         let screen = FakeScreen([.home, spotifyResults, spotifyResults, playlist, playlist, playlist])
@@ -181,7 +235,7 @@ func tempURL(_ name: String) -> URL {
     @Test func divergenceHandsOverToKevWithProgress() async {
         let changed = ScreenSnapshot(bundleID: "com.spotify.client", appName: "Spotify",
                                      elements: spotifyResults.elements.filter { $0.id != "e7" })
-        let model = ScriptedModel([["route": "screen_action", "action": "e9_tap"], ["outcome": "complete"]])
+        let model = ScriptedModel([["next": "e9_tap"], ["outcome": "complete"]])
         let telemetry = MemoryTelemetry(), events = EventBox()
         let screen = FakeScreen([.home, changed, changed, playlist])
         let outcome = await pipeline(model, screen, store: MemoryRecipeStore([spotifyRecipe]), telemetry: telemetry)
@@ -194,9 +248,9 @@ func tempURL(_ name: String) -> URL {
     }
 
     @Test func oneOffIsNeverCached() async {
-        let model = ScriptedModel([["route": "open_app", "app": "com.apple.Preferences"], ["outcome": "complete"]])
+        let model = ScriptedModel([["next": "open_com.apple.Preferences"], ["outcome": "complete"]])
         let store = MemoryRecipeStore()
-        let outcome = await pipeline(model, FakeScreen([.home]), store: store).run("explain how wifi works")
+        let outcome = await pipeline(model, FakeScreen([.home]), store: store).run("explain my settings")
         #expect(outcome == .completed("open Settings"))
         #expect(store.recipes.isEmpty)
     }
@@ -210,7 +264,7 @@ func tempURL(_ name: String) -> URL {
     }
 
     @Test func threeFailedTriesGiveCapabilityMessage() async {
-        let model = ScriptedModel([["route": nil], ["route": nil], ["route": nil]])
+        let model = ScriptedModel([["next": nil], ["next": nil], ["next": nil]])
         let telemetry = MemoryTelemetry(), events = EventBox()
         let outcome = await pipeline(model, FakeScreen([.home]), telemetry: telemetry).run("open the thing") { events.add($0) }
         #expect(outcome == .uncertain(TaskPipeline.capabilityMessage))

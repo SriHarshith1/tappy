@@ -16,11 +16,12 @@ public enum TaskClass: String, Sendable, Codable, CaseIterable, Comparable {
 /// Rules first, then Kev. Rules set a floor that Kev can never lower.
 public struct TaskClassifier: Sendable {
     public let model: (any ChoiceModel)?
-    public var minConfidence: Double
+    /// The answer must lead the runner-up by this much (see `ChoiceAnswer.margin`), else the model counts as unsure.
+    public var minMargin: Double
 
-    public init(model: (any ChoiceModel)? = nil, minConfidence: Double = 0.6) {
+    public init(model: (any ChoiceModel)? = nil, minMargin: Double = 0.1) {
         self.model = model
-        self.minConfidence = minConfidence
+        self.minMargin = minMargin
     }
 
     static let reviewWords = SafetyPolicy.riskyWords + [
@@ -55,8 +56,8 @@ public struct TaskClassifier: Sendable {
               let choice = answer.choice else { return floor }
         switch choice {
         case "needs_review": return .needsReview
-        case "one_off": return floor == .safe && answer.confidence >= minConfidence ? .oneOff : floor
-        default: return answer.confidence < minConfidence ? .needsReview : floor
+        case "one_off": return floor == .safe && answer.margin >= minMargin ? .oneOff : floor
+        default: return answer.margin < minMargin ? .needsReview : floor
         }
     }
 }

@@ -29,9 +29,20 @@ public struct ChoiceAnswer: Sendable, Equatable {
     /// The selected option ID, or `nil` when the model chose `none_here`.
     public let choice: String?
     public let confidence: Double
-    public init(choice: String?, confidence: Double) {
+    /// Probability per option ID (`none_here` included) when the model reports them.
+    public let probabilities: [String: Double]
+    public init(choice: String?, confidence: Double, probabilities: [String: Double] = [:]) {
         self.choice = choice
         self.confidence = confidence
+        self.probabilities = probabilities
+    }
+
+    /// How clearly the answer won: top probability minus the runner-up, or `confidence` when no probabilities came back.
+    /// Small models report low absolute numbers, so a relative lead is the fair test of "sure".
+    public var margin: Double {
+        let sorted = probabilities.values.sorted(by: >)
+        guard sorted.count >= 2 else { return confidence }
+        return sorted[0] - sorted[1]
     }
 }
 
