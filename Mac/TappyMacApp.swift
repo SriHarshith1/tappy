@@ -127,6 +127,7 @@ final class AppModel {
         let support = Self.support
         let recipes = FileRecipeStore(url: support.appending(path: "recipes.json"))
         let lessons = FileLessonStore(url: support.appending(path: "lessons.json"))
+        let traces = TraceLog(url: support.appending(path: "traces.jsonl"))   // local training data, never uploaded
         let telemetry = TelemetryQueue(url: support.appending(path: "telemetry.jsonl"))
         let installID = InstallID.load(at: support.appending(path: "install-id"))
         let driver = self.driver
@@ -134,7 +135,8 @@ final class AppModel {
         service = AgentService(settings: ModelSettings(primary: .kev, kevURL: URL(string: kevURL)),
                                speak: { [weak self] text in Task { @MainActor in self?.say(text) } }) { settings, gate in
             let client = SystemOneClient.kev(baseURL: settings.kevURL ?? URL(string: "http://127.0.0.1:8009")!)
-            let loop = AgentLoop(model: client, screen: driver, catalog: .mac, gate: gate, maxActionOptions: 64, lessons: lessons)
+            let loop = AgentLoop(model: client, screen: driver, catalog: .mac, gate: gate, maxActionOptions: 64, lessons: lessons,
+                                 traces: traces)
             // The planner (Qwen3.5-4B, local) handles open-ended requests; if it is not running, requests run directly.
             let planner = plannerURL.map { ChatPlanner(baseURL: $0, model: "mlx-community/Qwen3.5-4B-4bit") }
             return TaskPipeline(loop: loop, store: recipes, telemetry: telemetry, installID: installID,

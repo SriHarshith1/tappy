@@ -602,6 +602,56 @@ final class ScriptedPlanner: Planner, @unchecked Sendable {
     }
 }
 
+@Suite struct TraceTests {
+    func decisions(_ log: MemoryTraceLog) -> [DecisionTrace] {
+        log.lines.compactMap { if case .decision(let d) = $0 { d } else { nil } }
+    }
+
+    @Test func decisionsAreLabelledByWhatHappenedNext() async {
+        let log = MemoryTraceLog()
+        let unavailable = ScreenSnapshot(bundleID: "com.spotify.client", appName: "Spotify", elements: [
+            ScreenElement(id: "e1", role: .button, label: "Back"), ScreenElement(id: "e3", role: .staticText, label: "Unavailable"),
+        ])
+        let model = ScriptedModel([["next": "e9_tap"], ["next": "e7_tap"]])
+        let screen = FakeScreen([.home, spotifyResults, spotifyResults, unavailable, unavailable, unavailable, unavailable,
+                                 spotifyResults, spotifyResults, playlist, playlist, nowPlaying])
+        _ = await AgentLoop(model: model, screen: screen, traces: log).runTraced("play telugu songs on spotify")
+        let all = decisions(log)
+        #expect(all.first { $0.summary == "tap “Telugu Melodies, Playlist”" }?.outcome == "deadEnd")
+        #expect(all.first { $0.summary == "tap “Top Telugu Hits, Playlist”" }?.outcome == "progress")
+        #expect(all.first { $0.summary == "tap “Top Telugu Hits, Playlist”" }?.source == "model")
+        #expect(all.allSatisfy { $0.state["original_request"] == "play telugu songs on spotify" })
+    }
+
+    @Test func codeStepsBecomeTeacherLabelsWhenTheMenuHoldsThem() async {
+        let log = MemoryTraceLog()
+        let screen = FakeScreen([.home, spotifyResults, spotifyResults, playlist, playlist, nowPlaying])
+        _ = await AgentLoop(model: ScriptedModel([["next": "e7_tap"]]), screen: screen, traces: log).runTraced("play telugu songs on spotify")
+        let teacher = decisions(log).filter { $0.source == "playbook" }
+        #expect(teacher.contains { $0.chosen == "link_spotify_search" && $0.outcome == "progress" }, "the search link is on the home menu")
+    }
+
+    @Test func plannerRunsAreLogged() async {
+        let log = MemoryTraceLog()
+        let planner = ScriptedPlanner([Plan(steps: ["open settings"])])
+        let loop = AgentLoop(model: ScriptedModel([]), screen: FakeScreen([.home, .home, settingsHome]), traces: log)
+        _ = await TaskPipeline(loop: loop, classifier: TaskClassifier(), planner: planner).run("find something fun to do")
+        let plans = log.lines.compactMap { if case .plan(let p) = $0 { p } else { nil } }
+        #expect(plans.count == 1)
+        #expect(plans.first?.goal == "find something fun to do")
+        #expect(plans.first?.plans == [["open settings"]])
+        #expect(plans.first?.steps.map(\.outcome) == ["completed"])
+        #expect(plans.first?.outcome == "completed")
+    }
+
+    @Test func traceLogRoundTrips() {
+        let url = tempURL("traces.jsonl")
+        let log = TraceLog(url: url)
+        log.record(.plan(PlanTrace(goal: "g", planner: "p")))
+        #expect(TraceLog(url: url).read().count == 1)
+    }
+}
+
 @Suite struct ReplayerTests {
     @Test func riskyStepStillAsks() async {
         let recipe = Recipe(template: "get premium", steps: [.tap(ElementMatch(role: .button, label: "Buy Premium"))], taskClass: .needsReview)

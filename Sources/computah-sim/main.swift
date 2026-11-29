@@ -26,6 +26,9 @@ let env = ProcessInfo.processInfo.environment
 let arguments = Array(CommandLine.arguments.dropFirst())
 let bench = arguments.first == "--bench"
 
+/// Training traces, when TRACES is set: TRACES=build/traces.jsonl
+let traceLog: TraceLog? = env["TRACES"].map { TraceLog(url: URL(fileURLWithPath: $0)) }
+
 /// The planner (a local generative model), when PLANNER_URL is set: PLANNER_URL=http://127.0.0.1:8011
 let planner: ChatPlanner? = env["PLANNER_URL"].flatMap(URL.init(string:)).map {
     ChatPlanner(baseURL: $0, model: env["PLANNER_MODEL"] ?? "mlx-community/Qwen3.5-4B-4bit")
@@ -84,7 +87,7 @@ func run(_ scenario: Scenario, store: MemoryRecipeStore?, lessons: MemoryLessonS
     let phone = SimPhone(scenario.options)
     let model = CountingModel(client)
     let telemetry = TelemetryQueue(url: FileManager.default.temporaryDirectory.appending(path: "tappy-sim-\(UUID().uuidString).jsonl"))
-    let loop = AgentLoop(model: model, screen: phone, gate: AskOnTerminal(), lessons: lessons)
+    let loop = AgentLoop(model: model, screen: phone, gate: AskOnTerminal(), lessons: lessons, traces: traceLog)
     let acted = Counter()
     let started = Date()
     let asker: any Asker = scenario.answers.isEmpty && !bench ? TerminalAsker() : SimAsker(scenario.answers)

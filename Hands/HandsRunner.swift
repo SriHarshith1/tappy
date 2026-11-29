@@ -21,11 +21,13 @@ final class HandsRunner: XCTestCase {
         let container = Pairing.container
         let recipes = FileRecipeStore(url: container.appending(path: "recipes.json"))
         let lessons = FileLessonStore(url: container.appending(path: "lessons.json"))
+        let traces = TraceLog(url: container.appending(path: "traces.jsonl"))   // local training data, never uploaded
         let queue = TelemetryQueue(url: container.appending(path: "telemetry.jsonl"))
         let installID = InstallID.load(at: container.appending(path: "install-id"))
         let service = AgentService(settings: settings, speak: { speaker.say($0) }) { settings, gate in
             let loop = AgentLoop(model: try ModelFactory.make(settings), screen: driver, gate: gate,
-                                 maxActionOptions: settings.primary == .jev ? 160 : 64, lessons: lessons)
+                                 maxActionOptions: settings.primary == .jev ? 160 : 64, lessons: lessons,
+                                 traces: traces)
             return TaskPipeline(loop: loop, store: recipes, telemetry: queue, installID: installID,
                                 asker: (gate as? any Asker) ?? NoAsker())
         }

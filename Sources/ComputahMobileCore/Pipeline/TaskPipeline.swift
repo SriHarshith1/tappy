@@ -95,12 +95,28 @@ public struct TaskPipeline: AgentRunner {
     /// A step "ask the user to confirm …" ends the run before anything risky. A planner that fails falls back to a direct run.
     private func executePlan(_ goal: String, planner: any Planner, screen: ScreenSnapshot, run: inout Run,
                              events: @escaping @Sendable (AgentEvent) -> Void) async -> AgentOutcome {
+        // Every planner run is logged (local only) as training data: goal → plans → step results → outcome.
+        let started = Date()
+        let record = PlanRecorder(goal: goal, planner: planner.name)
+        let outcome = await executePlanSteps(goal, planner: planner, screen: screen, run: &run, record: record, events: events)
+        if let traces = loop.traces {
+            var trace = record.trace
+            trace.outcome = TelemetryRecord.kind(outcome)
+            trace.seconds = (Date().timeIntervalSince(started) * 10).rounded() / 10
+            traces.record(.plan(trace))
+        }
+        return outcome
+    }
+
+    private func executePlanSteps(_ goal: String, planner: any Planner, screen: ScreenSnapshot, run: inout Run,
+                                  record: PlanRecorder, events: @escaping @Sendable (AgentEvent) -> Void) async -> AgentOutcome {
         let apps = loop.catalog.apps.map(\.name)
         guard let first = try? await planner.plan(goal: goal, context: PlanContext(apps: apps, screen: screen.appName)) else {
             events(.verified("planner unavailable, running the request directly"))
             return await executePart(goal, run: &run, events: events)
         }
         events(.planned(first.steps.joined(separator: " → ")))
+        record.plan(first.steps)
         var queue = Subgoals.carryApp(first.steps, catalog: loop.catalog)
         var done: [String] = []
         var replans = 0
@@ -112,6 +128,7 @@ public struct TaskPipeline: AgentRunner {
             }
             events(.subgoal("\(done.count + 1): \(step)"))
             let outcome = await executePart(step, run: &run, events: events)
+            record.step(step, outcome)
             switch outcome {
             case .completed:
                 done.append(step)
@@ -124,6 +141,7 @@ public struct TaskPipeline: AgentRunner {
                     return .uncertain("\(summary())I stopped at “\(step)”. \(reason)")
                 }
                 events(.planned("new plan: " + next.steps.joined(separator: " → ")))
+                record.plan(next.steps)
                 queue = Subgoals.carryApp(next.steps, catalog: loop.catalog)
             case .declined, .cancelled, .failed:
                 return outcome
@@ -251,4 +269,17 @@ final class Counter: @unchecked Sendable {
     private var count = 0
     var value: Int { lock.withLock { count } }
     func add() { lock.withLock { count += 1 } }
+}
+
+/// Collects one planner run for the trace log.
+final class PlanRecorder: @unchecked Sendable {
+    private let lock = NSLock()
+    private var current: PlanTrace
+    init(goal: String, planner: String) { current = PlanTrace(goal: goal, planner: planner) }
+    var trace: PlanTrace { lock.withLock { current } }
+    func plan(_ steps: [String]) { lock.withLock { current.plans.append(steps) } }
+    func step(_ step: String, _ outcome: AgentOutcome) {
+        let reason: String? = if case .uncertain(let why) = outcome { why } else if case .failed(let why) = outcome { why } else { nil }
+        lock.withLock { current.steps.append(.init(step: step, outcome: TelemetryRecord.kind(outcome), reason: reason)) }
+    }
 }
