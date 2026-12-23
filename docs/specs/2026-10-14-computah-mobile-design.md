@@ -86,6 +86,7 @@ and Hands offers at most 64 actions.
 
 - Secure text fields are never offered and their values never leave Hands.
 - Taps whose label contains buy, pay, send, delete, book, call, … and any Shortcut run need confirmation.
+  So do Return outside a search box (it sends in chats) and a tap on a control with no words in its label.
   Hands speaks the question; "Hey Siri, Computah yes" approves; 45 s silence declines.
 - Localhost API requires the pairing token (any app on the phone can reach localhost). Server binds loopback only.
 - A new command cancels the current one; nothing is sent after cancellation.

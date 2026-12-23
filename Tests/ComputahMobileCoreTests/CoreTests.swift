@@ -47,6 +47,33 @@ import Testing
         let screen = ScreenSnapshot(bundleID: "x", appName: "X", elements: [ScreenElement(id: "e9", role: .button, label: "Bookmarks")])
         #expect(!SafetyPolicy.needsConfirmation(.tap(elementID: "e9"), on: screen), "word match, not substring")
     }
+
+    /// Return sends in chat, comment and mail fields, and their labels rarely say "send".
+    @Test(arguments: ["Message", "iMessage", "Aa", "Add a comment…", ""])
+    func returnInATextFieldNeedsConfirmation(label: String) {
+        let screen = ScreenSnapshot(bundleID: "x", appName: "X", elements: [ScreenElement(id: "e1", role: .textField, label: label, value: "hi")])
+        #expect(SafetyPolicy.needsConfirmation(.submit(elementID: "e1"), on: screen))
+    }
+
+    @Test func returnInASearchBoxNeedsNoConfirmation() {
+        #expect(!SafetyPolicy.needsConfirmation(.submit(elementID: "e1"), on: spotifyResults))
+        let browser = ScreenSnapshot(bundleID: "com.google.Chrome", appName: "Chrome", elements: [
+            ScreenElement(id: "e1", role: .textField, label: "Address and search bar", value: "trains to mumbai"),
+        ])
+        #expect(!SafetyPolicy.needsConfirmation(.submit(elementID: "e1"), on: browser))
+    }
+
+    /// An icon-only Send button can reach Tappy with no words in its label.
+    @Test(arguments: ["", " ", "↑"])
+    func tapOnAControlWithNoNameNeedsConfirmation(label: String) {
+        let screen = ScreenSnapshot(bundleID: "x", appName: "X", elements: [ScreenElement(id: "e1", role: .button, label: label)])
+        #expect(SafetyPolicy.needsConfirmation(.tap(elementID: "e1"), on: screen))
+    }
+
+    @Test func aNameInAnyScriptCountsAsAName() {
+        let screen = ScreenSnapshot(bundleID: "x", appName: "X", elements: [ScreenElement(id: "e1", role: .button, label: "ప్లే")])
+        #expect(!SafetyPolicy.needsConfirmation(.tap(elementID: "e1"), on: screen))
+    }
 }
 
 @Suite struct AgentLoopTests {
@@ -90,6 +117,14 @@ import Testing
         let model = ScriptedModel([["next": "e5_tap"]])
         let outcome = await AgentLoop(model: model, screen: screen, gate: Gate(answer: false)).run("get premium")
         #expect(outcome == .declined("tap “Buy Premium”"))
+        #expect(screen.actions.isEmpty)
+    }
+
+    @Test func declinedReturnDoesNotSendTheMessage() async {
+        let screen = FakeScreen([chat])
+        let model = ScriptedModel([["next": "e1_submit"]])
+        let outcome = await AgentLoop(model: model, screen: screen, gate: Gate(answer: false)).run("tell ravi on my way")
+        #expect(outcome == .declined("press Return in “Message”"))
         #expect(screen.actions.isEmpty)
     }
 

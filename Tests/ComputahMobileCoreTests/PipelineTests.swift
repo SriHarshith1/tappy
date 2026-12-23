@@ -668,6 +668,14 @@ final class ScriptedPlanner: Planner, @unchecked Sendable {
         #expect(result == .declined("tap “Buy Premium”"))
         #expect(screen.actions.isEmpty)
     }
+
+    @Test func returnInAChatStillAsks() async {
+        let recipe = Recipe(template: "tell ravi {s0}", steps: [.submit(ElementMatch(role: .textField, label: "Message"))], taskClass: .needsReview)
+        let screen = FakeScreen([chat])
+        let result = await RecipeReplayer(screen: screen, gate: Gate(answer: false)).replay(RecipeMatch(recipe: recipe, slots: [:]))
+        #expect(result == .declined("press Return in “Message”"))
+        #expect(screen.actions.isEmpty)
+    }
 }
 
 @Suite struct PipelineTests {

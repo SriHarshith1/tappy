@@ -16,7 +16,8 @@ on-device model as an offline fallback. TypeSafe's hosted Jev still works as an 
 
 **This is an experiment for personal use.** It drives apps through Xcode's UI-testing system, so it needs Developer
 Mode and your own Apple signing, and it cannot be distributed on the App Store. The model can choose the wrong action.
-Taps that buy, send, delete, book or call wait for your "yes".
+Taps that buy, send, delete, book or call wait for your "yes". So does Return
+outside a search box, and a tap on a control with no name.
 
 ## How it works
 
@@ -141,7 +142,7 @@ After a phone restart, run `scripts/start-hands.sh` again.
 
 ```bash
 swift build        # Core and Kit (macOS SDK)
-swift test         # 106 tests with fake screens and models
+swift test         # 112 tests with fake screens and models
 ```
 
 The Hands and App targets build only in Xcode for an iOS device.

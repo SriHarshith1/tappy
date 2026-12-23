@@ -100,3 +100,6 @@ let nowPlaying = ScreenSnapshot(bundleID: "com.spotify.client", appName: "Spotif
 
 let spotifyHome = ScreenSnapshot(bundleID: "com.spotify.client", appName: "Spotify", elements: [])
 let settingsHome = ScreenSnapshot(bundleID: "com.apple.Preferences", appName: "Settings", elements: [])
+let chat = ScreenSnapshot(bundleID: "net.whatsapp.WhatsApp", appName: "WhatsApp", elements: [
+    ScreenElement(id: "e1", role: .textField, label: "Message", value: "on my way"),
+])

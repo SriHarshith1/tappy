@@ -27,10 +27,22 @@ public enum SafetyPolicy {
         case .openURL(let url):
             // Composing is safe; anything that runs user automation is not.
             return url.scheme?.lowercased() == "shortcuts"
-        case .tap(let id), .submit(let id):
+        case .tap(let id):
             guard let element = screen.element(id) else { return true }
-            let label = element.label.lowercased()
-            return riskyWords.contains { label.range(of: "\\b\($0)\\b", options: .regularExpression) != nil }
+            // A label with no words ("", "↑") says nothing about what the tap does, so the user decides.
+            guard element.label.contains(where: { $0.isLetter || $0.isNumber }) else { return true }
+            return has(riskyWords, in: element.label)
+        case .submit(let id):
+            guard let element = screen.element(id) else { return true }
+            // Return sends in chat, comment and mail fields, whatever their label says. Only a search box is known to be harmless.
+            guard element.role == .searchField || has(["search"], in: element.label) else { return true }
+            return has(riskyWords, in: element.label)
         }
+    }
+
+    /// Whole words only: "book" is not in "Bookmarks".
+    private static func has(_ words: [String], in label: String) -> Bool {
+        let label = label.lowercased()
+        return words.contains { label.range(of: "\\b\($0)\\b", options: .regularExpression) != nil }
     }
 }
